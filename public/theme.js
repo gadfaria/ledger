@@ -1,6 +1,3 @@
-// Follow the OS light/dark preference (shadcn dark tokens live under .dark).
+// The app has one theme, the dark Noturno palette. The class turns on the components' dark variants.
 // A file rather than an inline script, so the Content-Security-Policy needs no 'unsafe-inline'.
-const media = matchMedia('(prefers-color-scheme: dark)')
-const apply = () => document.documentElement.classList.toggle('dark', media.matches)
-apply()
-media.addEventListener('change', apply)
+document.documentElement.classList.add('dark')

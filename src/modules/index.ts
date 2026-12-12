@@ -2,6 +2,7 @@ import type { ComponentType } from 'react'
 import { CreditCardIcon, ListIcon, RepeatIcon, type LucideIcon } from 'lucide-react'
 import { expenses } from './expenses'
 import { finance } from './finance'
+import { overview } from './overview'
 
 export interface ModuleScreenProps {
   /** Route segments after the module id: #/expenses/cards → ['cards'] */
@@ -17,10 +18,10 @@ export interface AppModule {
 }
 
 /**
- * Every area of the app, in sidebar order; the first one is the landing page.
+ * Every area of the app, in top-bar order; the first one is the landing page.
  * To add one, create src/modules/<id>/ and register it here.
  */
-export const MODULES: AppModule[] = [finance, expenses]
+export const MODULES: AppModule[] = [overview, finance, expenses]
 
 /** A page inside a module, shown in search and named in backups when it keeps its own collection file. */
 export interface SubPage {
@@ -35,4 +36,10 @@ export const SUB_PAGES: SubPage[] = [
   { name: 'Cartões', href: '#/expenses/cards', icon: CreditCardIcon },
   { name: 'Assinaturas', href: '#/expenses/subscriptions', icon: RepeatIcon, collection: 'subscriptions' },
   { name: 'Contas a pagar', href: '#/expenses/list', icon: ListIcon },
+]
+
+/** The top bar's entries, in order: every module, then the pages inside Gastos. */
+export const NAV: { label: string; href: string }[] = [
+  ...MODULES.map((m) => ({ label: m.name, href: `#/${m.id}` })),
+  ...SUB_PAGES.map((p) => ({ label: p.name, href: p.href })),
 ]

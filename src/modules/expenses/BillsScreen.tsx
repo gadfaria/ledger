@@ -55,9 +55,8 @@ function StatusBadge({ status }: { status: BillStatus }) {
 
 /**
  * Contas and Cartões share this screen (month, dialogs): a card is a bill of category creditCard.
- * `nav` is the Gastos section switcher, shown above the page content.
  */
-export function BillsScreen({ nav, view = 'bills' }: { nav?: React.ReactNode; view?: 'bills' | 'cards' | 'summary' }) {
+export function BillsScreen({ view = 'bills' }: { view?: 'bills' | 'cards' | 'summary' }) {
   const bills = useBills()
   const subs = useSubscriptions()
   const [cardDialog, setCardDialog] = useState<{ card?: Bill } | null>(null)
@@ -98,7 +97,7 @@ export function BillsScreen({ nav, view = 'bills' }: { nav?: React.ReactNode; vi
   return (
     <>
       {selectedCard ? (
-        <SiteHeader title={[{ label: 'Gastos', href: '#/expenses' }, { label: 'Cartões' }, { label: selectedCard.bill.name }]}>
+        <SiteHeader title={[{ label: 'Cartões', href: '#/expenses/cards' }, { label: selectedCard.bill.name }]}>
           <Button size="sm" variant="outline" onClick={() => setImportDialog({ cardId: selectedCard.bill.id })} aria-label="Importar fatura">
             <FileUpIcon />
             <span className="hidden sm:inline">Importar</span>
@@ -110,7 +109,7 @@ export function BillsScreen({ nav, view = 'bills' }: { nav?: React.ReactNode; vi
           </Button>
         </SiteHeader>
       ) : view === 'cards' ? (
-        <SiteHeader title={[{ label: 'Gastos', href: '#/expenses' }, { label: 'Cartões' }]}>
+        <SiteHeader title="Cartões">
           {bills.bills.some(isCard) && (
             <Button size="sm" variant="outline" onClick={() => setImportDialog({})} disabled={bills.loading} aria-label="Importar fatura">
               <FileUpIcon />
@@ -124,9 +123,9 @@ export function BillsScreen({ nav, view = 'bills' }: { nav?: React.ReactNode; vi
           </Button>
         </SiteHeader>
       ) : view === 'summary' ? (
-        <SiteHeader title={[{ label: 'Gastos', href: '#/expenses' }, { label: 'Resumo' }]} />
+        <SiteHeader title="Gastos do mês" />
       ) : (
-        <SiteHeader title={[{ label: 'Gastos', href: '#/expenses' }, { label: 'Contas a pagar' }]}>
+        <SiteHeader title="Contas a pagar">
           <Button size="sm" onClick={() => setBillDialog({})} disabled={bills.loading}>
             <PlusIcon />
             <span className="hidden sm:inline">Nova conta</span>
@@ -136,7 +135,6 @@ export function BillsScreen({ nav, view = 'bills' }: { nav?: React.ReactNode; vi
       )}
 
       <PageBody>
-        {nav}
         <div className="flex items-center gap-2 px-4 lg:px-6">
           <Button variant="outline" size="icon" className="size-8" onClick={() => setPickedMonth(shiftMonth(month, -1))} aria-label="Mês anterior">
             <ChevronLeftIcon />

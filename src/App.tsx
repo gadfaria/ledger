@@ -2,7 +2,7 @@ import { Suspense, useEffect, useState } from 'react'
 import { useAuth } from '@/auth/context'
 import { AppLayout } from '@/components/app-layout'
 import { ErrorBoundary } from '@/components/error-boundary'
-import { MODULES } from '@/modules'
+import { MODULES, NAV } from '@/modules'
 import { useValuesHidden } from '@/lib/privacy'
 import { LoginScreen } from '@/screens/LoginScreen'
 import { StoreProvider } from '@/storage/StoreProvider'
@@ -44,9 +44,12 @@ export default function App() {
   // Unknown routes (and "/") land on the first module.
   const active = MODULES.find((m) => m.id === moduleId)
   const Screen = (active ?? MODULES[0]).Screen
+  // The nav entry for this route: a sub-page (#/expenses/cards) or the module itself.
+  const here = `#/${(active ?? MODULES[0]).id}`
+  const activeHref = NAV.find((item) => item.href === `${here}/${path[0]}`)?.href ?? here
   return (
     <StoreProvider>
-      <AppLayout activeId={(active ?? MODULES[0]).id}>
+      <AppLayout activeHref={activeHref}>
         {/* Keyed by module so a crash (or a screen that failed to download) clears when navigating away. */}
         <ErrorBoundary key={(active ?? MODULES[0]).id}>
           <Suspense fallback={null}>

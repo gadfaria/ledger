@@ -34,7 +34,7 @@ export function buildSearchIndex(s: SearchSources): SearchItem[] {
     for (const { account, latest } of group.accounts) {
       items.push({
         id: `account-${account.id}`,
-        group: "Finanças",
+        group: "Patrimônio",
         icon: LandmarkIcon,
         title: clean([account.institution, accountLabel(account)]),
         subtitle: latest ? `${formatMoney(latest.amount)} em ${formatDate(latest.date)}` : "Sem saldo",
@@ -47,7 +47,7 @@ export function buildSearchIndex(s: SearchSources): SearchItem[] {
   for (const investment of s.investments) {
     items.push({
       id: `investment-${investment.id}`,
-      group: "Finanças",
+      group: "Patrimônio",
       icon: PiggyBankIcon,
       title: investment.name,
       subtitle: clean([

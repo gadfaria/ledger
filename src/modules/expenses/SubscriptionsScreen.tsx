@@ -49,8 +49,7 @@ function inDays(isoDate: string): string {
   return `em ${days} dias`
 }
 
-/** `nav` is the Gastos section switcher, shown above the page content. */
-export function SubscriptionsScreen({ nav }: { nav?: React.ReactNode }) {
+export function SubscriptionsScreen() {
   const subs = useSubscriptions()
   const bills = useBills()
   const thisMonth = currentMonth()
@@ -63,7 +62,7 @@ export function SubscriptionsScreen({ nav }: { nav?: React.ReactNode }) {
 
   return (
     <>
-      <SiteHeader title={[{ label: 'Gastos', href: '#/expenses' }, { label: 'Assinaturas' }]}>
+      <SiteHeader title="Assinaturas">
         <Button size="sm" onClick={() => setDialog({})} disabled={subs.loading}>
           <PlusIcon />
           <span className="hidden sm:inline">Nova assinatura</span>
@@ -72,7 +71,6 @@ export function SubscriptionsScreen({ nav }: { nav?: React.ReactNode }) {
       </SiteHeader>
 
       <PageBody>
-        {nav}
         <SummaryCards loading={subs.loading} active={subs.active} monthlyTotal={subs.monthlyTotal} />
 
         <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 @5xl/main:grid-cols-[1fr_2fr]">

@@ -50,7 +50,7 @@ export function FinanceScreen() {
 
   return (
     <>
-      <SiteHeader title="Finanças" />
+      <SiteHeader title="Patrimônio" />
       <PageBody>
         <SummaryCards loading={loading} total={total} lastUpdate={lastUpdate} series={series} groups={groups} />
         <div className="px-4 lg:px-6">
