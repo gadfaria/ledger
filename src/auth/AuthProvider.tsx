@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
+import { MOCK, MOCK_SESSION } from '@/mock/enabled'
 import { AuthContext } from './context'
 import {
   clearSession,
@@ -13,7 +14,7 @@ import {
 } from './google'
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [session, setSessionState] = useState(loadSession)
+  const [session, setSessionState] = useState(() => (MOCK ? MOCK_SESSION : loadSession()))
   const [expired, setExpired] = useState(() => (session ? isExpired(session) : false))
   // Mirrors `session` so getAccessToken stays stable and never reads a stale value.
   const sessionRef = useRef<Session | null>(session)
@@ -24,6 +25,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const signIn = useCallback(async () => {
+    if (MOCK) {
+      setSession(MOCK_SESSION)
+      setExpired(false)
+      return
+    }
     if (isStandalone()) {
       // The page leaves for Google; the session is picked up on return (see completeRedirectSignIn).
       signInWithRedirect(sessionRef.current?.email)
@@ -34,7 +40,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [setSession])
 
   const signOut = useCallback(() => {
-    if (sessionRef.current) revokeSession(sessionRef.current)
+    if (sessionRef.current && !MOCK) revokeSession(sessionRef.current)
     clearSession()
     setSession(null)
     setExpired(false)

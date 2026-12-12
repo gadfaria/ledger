@@ -49,7 +49,13 @@ npm install
 npm run dev
 ```
 
-The dev server runs on port 5181 (the Vault uses 5180), and `npm run preview` on 4174.
+To try it without Google sign-in, run the demo mode: it signs in as a demo user and keeps example data in the browser's localStorage (the banner at the top restores the examples).
+
+```bash
+npm run dev:mock
+```
+
+The dev server runs on port 5181 (the Vault uses 5180), demo mode on 5182, and `npm run preview` on 4174.
 
 ## Checks
 

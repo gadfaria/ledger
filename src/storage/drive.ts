@@ -185,3 +185,9 @@ export class DriveClient {
     })
   }
 }
+
+/** What the Store needs from Drive; the demo mode (src/mock) implements it in memory. */
+export type DriveApi = Pick<
+  DriveClient,
+  'list' | 'createFolder' | 'createJson' | 'readJson' | 'updateJson' | 'uploadFile' | 'copy' | 'downloadBlob' | 'trash'
+>

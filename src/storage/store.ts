@@ -1,6 +1,6 @@
 import { mergeById } from '@/domain/merge'
 import { SCHEMA_VERSION, type Attachment, type CollectionData } from '@/domain/types'
-import type { DriveClient, DriveFile } from './drive'
+import type { DriveApi, DriveFile } from './drive'
 
 /**
  * Layout on Drive (every file is tagged with appProperties.ledger = <role>):
@@ -58,7 +58,7 @@ function withDefaults<T extends CollectionData>(empty: T, stored: Partial<T>): T
 }
 
 export class Store {
-  private readonly drive: DriveClient
+  private readonly drive: DriveApi
   private rootId = ''
   private dataId = ''
   private attachmentsId = ''
@@ -67,7 +67,7 @@ export class Store {
   private readonly writes = new Map<string, Promise<unknown>>()
   private backupRootId: Promise<string> | undefined
 
-  constructor(drive: DriveClient) {
+  constructor(drive: DriveApi) {
     this.drive = drive
   }
 
