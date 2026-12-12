@@ -1,0 +1,60 @@
+# Ledger
+
+Personal finance app. All data is stored as JSON in a folder of your own Google Drive (`db-ledger/`); there is no backend. Built on the same base as the Vault app, but with its own Drive folder and file tags (`appProperties.ledger`), so the two never read each other's data.
+
+## Stack
+
+React + Vite + TypeScript, Tailwind CSS v4 + shadcn/ui, Recharts. Google Identity Services for sign-in and Drive API v3 (`drive.file` scope) for storage.
+
+## Modules
+
+- **Finanças** (`#/finance`): accounts by institution with dated balances, net worth over time, and an Investimentos tab (CDB, LCI, LCA, Tesouro…) with maturity warnings and return on redemption.
+- **Gastos** (`#/expenses`):
+  - **Resumo**: what the month costs, from bills, card purchases (installments included) and subscriptions, by category.
+  - **Cartões** (`#/expenses/cards`): credit cards (last 4 digits only), each statement, and purchases paid in full or in installments.
+  - **Assinaturas** (`#/expenses/subscriptions`): recurring charges, optionally charged to a card.
+  - **Contas a pagar** (`#/expenses/list`): bills with varying amounts (rent, electricity, taxes…), monthly or less often, with payment records and boleto files.
+
+UI text is in Brazilian Portuguese; code, file names, routes and stored values are in English. Money is stored in cents.
+
+## Drive layout
+
+```
+db-ledger/
+  data/
+    finance.json
+    expenses.json        ← bills, payments, card purchases
+    subscriptions.json
+  attachments/
+backup-db-ledger/<date time>/   ← backups made from the sidebar
+```
+
+Every write is read → merge → write: each item has an `id`, `updatedAt` and `deleted` flag, and the newest `updatedAt` wins.
+
+## Google Cloud setup
+
+The Ledger reuses the Vault's OAuth client (same `VITE_GOOGLE_CLIENT_ID` in `.env.local`). Its data stays apart because it uses its own Drive folder and `appProperties` tag. On that client, add:
+
+- **Authorized JavaScript origins**: `http://localhost:5181` and the Ledger's production URL.
+- **Authorized redirect URIs**: the same URLs with a trailing slash.
+
+```
+VITE_GOOGLE_CLIENT_ID=xxxx.apps.googleusercontent.com
+```
+
+## Running locally
+
+```bash
+npm install
+npm run dev
+```
+
+The dev server runs on port 5181 (the Vault uses 5180), and `npm run preview` on 4174.
+
+## Checks
+
+```bash
+npm run lint
+npm run typecheck
+npm test
+```
