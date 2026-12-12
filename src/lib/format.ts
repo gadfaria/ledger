@@ -86,6 +86,13 @@ export function shiftMonth(month: string, n: number): string {
   return addMonths(`${month}-01`, n).slice(0, 7)
 }
 
+/** Whole months from one YYYY-MM month to another (negative when `to` is earlier). */
+export function monthsBetween(from: string, to: string): number {
+  const [fy, fm] = from.split('-').map(Number)
+  const [ty, tm] = to.split('-').map(Number)
+  return (ty - fy) * 12 + (tm - fm)
+}
+
 /** "2026-10" → "outubro de 2026"; short: "out/26" */
 export function formatMonth(month: string, short = false): string {
   const date = parseDate(`${month}-01`)

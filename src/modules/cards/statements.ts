@@ -1,16 +1,9 @@
-import { addMonths, dayOfMonth, shiftMonth } from '@/lib/format'
-import type { Subscription } from '@/modules/expenses/subscription-types'
-import { CYCLES } from '@/modules/expenses/subscription-types'
+import { addMonths, dayOfMonth, monthsBetween, shiftMonth } from '@/lib/format'
 import type { Account, CardDetails } from '@/modules/finance/types'
+import { FREQUENCIES, linkKey, settledBy, type Recurring } from '@/modules/recurring/types'
 import type { PurchaseInput, Statement, Transaction, TransactionInput } from '@/modules/transactions/types'
 
 type Days = Pick<CardDetails, 'dueDay' | 'closingDay'>
-
-export function monthsBetween(from: string, to: string): number {
-  const [fy, fm] = from.split('-').map(Number)
-  const [ty, tm] = to.split('-').map(Number)
-  return (ty - fy) * 12 + (tm - fm)
-}
 
 /**
  * The statement a purchase falls in, as the month it is due: a purchase on the closing day or later
@@ -41,15 +34,15 @@ export function statementSpendMonth(card: Days, month: string): string {
   return (card.closingDay || card.dueDay) - 1 >= 15 ? closes : shiftMonth(closes, -1)
 }
 
-/** A subscription's charges that fall in a card's statement, as YYYY-MM-DD. Stops at its cancellation. */
-export function chargesIn(subscription: Pick<Subscription, 'startDate' | 'cycle' | 'cancelledAt'>, card: Days, month: string): string[] {
-  const step = CYCLES[subscription.cycle].months
+/** A recurring item's charges that fall in a card's statement, as YYYY-MM-DD. Stops when it ends. */
+export function chargesIn(item: Pick<Recurring, 'startDate' | 'frequency' | 'endDate'>, card: Days, month: string): string[] {
+  const step = FREQUENCIES[item.frequency].months
   // A charge reaches a statement at most two months later, so start a little before that.
-  const start = Math.max(0, Math.floor((monthsBetween(subscription.startDate.slice(0, 7), month) - 3) / step))
+  const start = Math.max(0, Math.floor((monthsBetween(item.startDate.slice(0, 7), month) - 3) / step))
   const charges: string[] = []
   for (let cycle = start; ; cycle += 1) {
-    const date = addMonths(subscription.startDate, cycle * step)
-    if (date.slice(0, 7) > month || (subscription.cancelledAt && date > subscription.cancelledAt)) return charges
+    const date = addMonths(item.startDate, cycle * step)
+    if (date.slice(0, 7) > month || (item.endDate && date > item.endDate)) return charges
     if (firstStatementMonth(card, date) === month) charges.push(date)
   }
 }
@@ -92,8 +85,8 @@ export interface StatementView {
   closingDate: string
   record: Statement | undefined
   transactions: Transaction[]
-  /** Subscriptions charged to the card in this statement (not imported as transactions) */
-  charges: { subscription: Subscription; date: string }[]
+  /** Recurring expenses charged to the card in this statement with no transaction entered for them */
+  charges: { item: Recurring; date: string }[]
   /** Purchases and charges minus credits, in cents */
   itemized: number
   /** The bank's total when entered, otherwise `itemized` */
@@ -105,13 +98,13 @@ export interface StatementView {
 
 const purchaseDate = (t: Transaction) => t.installment?.purchaseDate ?? t.date
 
-/** Builds a card's statement for a month from its transactions, stored record and subscriptions. */
+/** Builds a card's statement for a month from its transactions, stored record and recurring expenses. */
 export function buildStatement(
   card: Account,
   month: string,
   transactions: Transaction[],
   records: Statement[],
-  subscriptions: Subscription[],
+  recurring: Recurring[],
   todayIso: string,
 ): StatementView {
   const days = card.card ?? { dueDay: 1, closingDay: 0 }
@@ -119,11 +112,14 @@ export function buildStatement(
     .filter((t) => t.accountId === card.id && t.statementMonth === month)
     // Newest purchase first, as the bank lists them: installments by the day they were bought
     .sort((a, b) => purchaseDate(b).localeCompare(purchaseDate(a)) || a.description.localeCompare(b.description))
-  const charges = subscriptions
-    .filter((s) => s.cardId === card.id && !s.deleted)
-    .flatMap((subscription) => chargesIn(subscription, days, month).map((date) => ({ subscription, date })))
+  // A charge with a transaction entered for it is counted through that transaction
+  const settled = settledBy(transactions)
+  const charges = recurring
+    .filter((r) => r.accountId === card.id && r.kind === 'expense' && !r.deleted)
+    .flatMap((item) => chargesIn(item, days, month).map((date) => ({ item, date })))
+    .filter(({ item, date }) => !settled.has(linkKey(item.id, date)))
   const itemized =
-    items.reduce((sum, t) => sum + (t.kind === 'income' ? -t.amount : t.amount), 0) + charges.reduce((sum, c) => sum + c.subscription.amount, 0)
+    items.reduce((sum, t) => sum + (t.kind === 'income' ? -t.amount : t.amount), 0) + charges.reduce((sum, c) => sum + c.item.amount, 0)
   const record = records
     .filter((r) => r.cardId === card.id && r.month === month)
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]

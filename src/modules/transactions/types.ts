@@ -18,7 +18,20 @@ export interface Transaction extends Syncable {
   statementMonth?: string
   /** Set when a purchase was split: every installment is its own transaction, sharing `groupId` */
   installment?: Installment
+  /** Set when it settles one occurrence of a recurring item: a paid bill, a received salary */
+  recurring?: RecurringLink
+  /** Entered but not paid yet (a bill with its real amount and boleto, ahead of the due date); dated on the due date */
+  pending?: boolean
+  /** Boleto, receipt… */
+  attachments?: Attachment[]
   notes: string
+}
+
+export interface RecurringLink {
+  /** The recurring item */
+  id: string
+  /** YYYY-MM-DD the occurrence was scheduled for */
+  date: string
 }
 
 export interface Installment {

@@ -24,10 +24,10 @@ import { formatDate, formatMoney, formatMonth, shiftMonth, today } from '@/lib/f
 import { navigate } from '@/lib/navigate'
 import { cn } from '@/lib/utils'
 import type { ModuleScreenProps } from '..'
-import { CYCLES, monthlyCost } from '@/modules/expenses/subscription-types'
-import { useSubscriptions } from '@/modules/expenses/useSubscriptions'
 import { cardLabel, type Account } from '@/modules/finance/types'
 import { useFinance } from '@/modules/finance/useFinance'
+import { FREQUENCIES, monthlyAmount, RECURRING_HREF, type Recurring } from '@/modules/recurring/types'
+import { useRecurring } from '@/modules/recurring/useRecurring'
 import { TransactionFormDialog } from '@/modules/transactions/TransactionFormDialog'
 import type { Transaction } from '@/modules/transactions/types'
 import { useTransactions } from '@/modules/transactions/useTransactions'
@@ -42,8 +42,8 @@ const shortDate = (iso: string) => formatDate(iso, { day: '2-digit', month: '2-d
 export function CardsScreen({ path }: ModuleScreenProps) {
   const finance = useFinance()
   const tx = useTransactions()
-  const subs = useSubscriptions()
-  const loading = finance.loading || tx.loading || subs.loading
+  const recurring = useRecurring()
+  const loading = finance.loading || tx.loading || recurring.loading
   const now = today()
   const selected = path[0] ? finance.cards.find((c) => c.id === path[0]) : undefined
 
@@ -56,7 +56,8 @@ export function CardsScreen({ path }: ModuleScreenProps) {
   /** Set after an import, so the card opens on that statement */
   const [jumpTo, setJumpTo] = useState<{ cardId: string; month: string } | null>(null)
 
-  const statementOf = (card: Account, month: string) => buildStatement(card, month, tx.transactions, tx.statements, subs.all, now)
+  const chargedToDeleting = deletingCard ? recurring.all.filter((r) => r.accountId === deletingCard.id) : []
+  const statementOf = (card: Account, month: string) => buildStatement(card, month, tx.transactions, tx.statements, recurring.all, now)
   const openMonth = (card: Account) => firstStatementMonth(card.card ?? { dueDay: 1, closingDay: 0 }, now)
 
   const actions: CardActions = {
@@ -121,8 +122,8 @@ export function CardsScreen({ path }: ModuleScreenProps) {
             {finance.cards.map((card) => {
               const open = statementOf(card, openMonth(card))
               const unpaid = [3, 2, 1].map((k) => statementOf(card, shiftMonth(open.month, -k))).filter((s) => s.status !== 'paid' && s.amount > 0)
-              const monthly = subs.active.filter((s) => s.subscription.cardId === card.id)
-              return <CardTile key={card.id} open={open} unpaid={unpaid} subscriptions={monthly.map((s) => s.subscription)} {...actions} />
+              const charged = recurring.active.filter((r) => r.accountId === card.id && r.kind === 'expense')
+              return <CardTile key={card.id} open={open} unpaid={unpaid} recurring={charged} {...actions} />
             })}
           </div>
         )}
@@ -156,7 +157,7 @@ export function CardsScreen({ path }: ModuleScreenProps) {
         cards={finance.cards}
         cardId={importDialog?.cardId}
         transactions={tx.transactions}
-        subscriptions={subs.all}
+        recurring={recurring.all}
         onImport={async (card, month, inputs, amount) => {
           const ok = await tx.importStatement(card.id, month, inputs, amount)
           if (ok) {
@@ -173,18 +174,23 @@ export function CardsScreen({ path }: ModuleScreenProps) {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Excluir cartão?</AlertDialogTitle>
-            <AlertDialogDescription>{deletingCard?.name} e todas as compras e faturas dele serão removidos.</AlertDialogDescription>
+            <AlertDialogDescription>
+              {deletingCard?.name} e todas as compras e faturas dele serão removidos.
+              {chargedToDeleting.length > 0 &&
+                ` As recorrentes cobradas nele também: ${chargedToDeleting.map((r) => r.name).join(', ')}. Para manter alguma, mude o cartão dela em Recorrentes antes.`}
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Voltar</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
               onClick={async () => {
-                // The card goes first: if the second write fails, its purchases are left over, not lost with the card still there
+                // The card goes first: if a later write fails, its purchases or recurring items are left over, not lost with the card still there
                 if (deletingCard && (await finance.deleteAccount(deletingCard))) {
                   setCardDialog(null)
                   navigate('#/cards')
                   await tx.deleteForAccount(deletingCard.id)
+                  await recurring.deleteForAccount(deletingCard.id)
                 }
                 setDeletingCard(null)
               }}
@@ -301,12 +307,12 @@ function CardMenu({ card, onAdd, onImport, onEdit }: Pick<CardActions, 'onAdd' |
 function CardTile({
   open,
   unpaid,
-  subscriptions,
+  recurring,
   onPay,
   ...menu
-}: CardActions & { open: StatementView; unpaid: StatementView[]; subscriptions: { name: string; amount: number; cycle: keyof typeof CYCLES }[] }) {
+}: CardActions & { open: StatementView; unpaid: StatementView[]; recurring: Recurring[] }) {
   const { card } = open
-  const monthly = subscriptions.reduce((sum, s) => sum + monthlyCost(s), 0)
+  const monthly = recurring.reduce((sum, r) => sum + monthlyAmount(r), 0)
   const go = () => navigate(`#/cards/${card.id}`)
 
   return (
@@ -352,10 +358,10 @@ function CardTile({
 
       <CardFooter className="flex-col items-stretch gap-2 border-t text-sm">
         <div className="flex justify-between">
-          <span className="text-muted-foreground">Assinaturas neste cartão</span>
-          <span className="tabular-nums">{subscriptions.length ? `${formatMoney(Math.round(monthly))}/mês` : '—'}</span>
+          <span className="text-muted-foreground">Recorrentes neste cartão</span>
+          <span className="tabular-nums">{recurring.length ? `${formatMoney(Math.round(monthly))}/mês` : '—'}</span>
         </div>
-        {subscriptions.length > 0 && <p className="line-clamp-2 text-xs text-muted-foreground">{subscriptions.map((s) => s.name).join(', ')}</p>}
+        {recurring.length > 0 && <p className="line-clamp-2 text-xs text-muted-foreground">{recurring.map((r) => r.name).join(', ')}</p>}
       </CardFooter>
     </Card>
   )
@@ -389,7 +395,7 @@ function CardDetail({
     const label = categoryLabel(t.category)
     byCategory.set(label, (byCategory.get(label) ?? 0) + (t.kind === 'income' ? -t.amount : t.amount))
   }
-  for (const c of s.charges) byCategory.set(categoryLabel(c.subscription.category), (byCategory.get(categoryLabel(c.subscription.category)) ?? 0) + c.subscription.amount)
+  for (const c of s.charges) byCategory.set(categoryLabel(c.item.category), (byCategory.get(categoryLabel(c.item.category)) ?? 0) + c.item.amount)
   if (s.unitemized) byCategory.set('Não detalhado', s.unitemized)
   const categories = [...byCategory].filter(([, amount]) => amount > 0).sort((a, b) => b[1] - a[1])
   const empty = s.transactions.length === 0 && s.charges.length === 0 && !s.unitemized
@@ -506,17 +512,20 @@ function CardDetail({
                     </TableCell>
                   </TableRow>
                 ))}
-                {s.charges.map(({ subscription, date }) => (
-                  <TableRow key={`${subscription.id}-${date}`} className="cursor-pointer" onClick={() => navigate('#/expenses/subscriptions')}>
+                {s.charges.map(({ item, date }) => (
+                  <TableRow key={`${item.id}-${date}`} className="cursor-pointer" onClick={() => navigate(RECURRING_HREF)}>
                     <TableCell className="pl-4 tabular-nums">{shortDate(date)}</TableCell>
                     <TableCell className="max-w-40 sm:max-w-96">
                       <div className="flex flex-col">
-                        <span className="truncate font-medium">{subscription.name}</span>
-                        <span className="truncate text-xs text-muted-foreground">Assinatura · {CYCLES[subscription.cycle].label.toLowerCase()}</span>
+                        <span className="truncate font-medium">{item.name}</span>
+                        <span className="truncate text-xs text-muted-foreground">
+                          Recorrente · {FREQUENCIES[item.frequency].label.toLowerCase()}
+                          {item.variable && ' · estimado'}
+                        </span>
                       </div>
                     </TableCell>
-                    <TableCell className="hidden sm:table-cell">{categoryLabel(subscription.category)}</TableCell>
-                    <TableCell className="pr-4 text-right tabular-nums">{formatMoney(subscription.amount)}</TableCell>
+                    <TableCell className="hidden sm:table-cell">{categoryLabel(item.category)}</TableCell>
+                    <TableCell className={cn('pr-4 text-right tabular-nums', item.variable && 'text-muted-foreground')}>{formatMoney(item.amount)}</TableCell>
                   </TableRow>
                 ))}
                 {s.unitemized > 0 && (

@@ -4,14 +4,14 @@ import { Field } from '@/components/form-field'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import type { CategoryId } from '@/domain/categories'
 import { formatMoney, formatMoneyInput, formatMonth, parseMoney, shiftMonth, today } from '@/lib/format'
 import { firstStatementMonth, splitPurchase } from '@/modules/cards/statements'
+import { AccountSelect } from '@/modules/finance/AccountSelect'
 import { isCard, type Account } from '@/modules/finance/types'
-import { accountName } from './month-entries'
 import type { PurchaseInput, Transaction, TransactionKind } from './types'
 
 interface TransactionFormDialogProps {
@@ -63,9 +63,6 @@ function TransactionForm({ accounts, defaultAccountId, group = [], onSubmit, onO
   const suggested = onCard ? firstStatementMonth(account!.card!, date || today()) : ''
   const firstStatement = onCard ? statement || suggested : undefined
   const months = onCard ? [...new Set([firstStatement!, ...[-1, 0, 1, 2].map((n) => shiftMonth(suggested, n))])].sort() : []
-
-  const cards = accounts.filter(isCard)
-  const banks = accounts.filter((a) => !isCard(a))
 
   function input(): PurchaseInput {
     return {
@@ -149,34 +146,7 @@ function TransactionForm({ accounts, defaultAccountId, group = [], onSubmit, onO
           <CategorySelect id="tx-category" kind={kind} value={category} onChange={setCategory} />
         </Field>
         <Field label="Conta ou cartão" id="tx-account" className="col-span-2">
-          <Select value={accountId} onValueChange={changeAccount}>
-            <SelectTrigger id="tx-account" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={NONE}>Não informar</SelectItem>
-              {cards.length > 0 && (
-                <SelectGroup>
-                  <SelectLabel>Cartões</SelectLabel>
-                  {cards.map((a) => (
-                    <SelectItem key={a.id} value={a.id}>
-                      {accountName(a)}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              )}
-              {banks.length > 0 && (
-                <SelectGroup>
-                  <SelectLabel>Contas</SelectLabel>
-                  {banks.map((a) => (
-                    <SelectItem key={a.id} value={a.id}>
-                      {accountName(a)}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              )}
-            </SelectContent>
-          </Select>
+          <AccountSelect id="tx-account" value={accountId} onChange={changeAccount} accounts={accounts} emptyValue={NONE} emptyLabel="Não informar" />
         </Field>
         {onCard && (
           <>

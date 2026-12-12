@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { ChevronLeftIcon, ChevronRightIcon, PlusIcon, SearchIcon, XIcon } from 'lucide-react'
 import { PageBody } from '@/components/app-layout'
 import { SiteHeader } from '@/components/site-header'
+import { Stat, StatStrip } from '@/components/stat'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -15,7 +16,6 @@ import {
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { categoryLabel } from '@/domain/categories'
 import { currentMonth, formatDate, formatMoney, formatMonth, shiftMonth, today } from '@/lib/format'
@@ -23,10 +23,10 @@ import { navigate } from '@/lib/navigate'
 import { useValuesHidden } from '@/lib/privacy'
 import { cn } from '@/lib/utils'
 import { normalize } from '@/modules/cards/nubank-import'
-import { useSubscriptions } from '@/modules/expenses/useSubscriptions'
-import { useBills } from '@/modules/expenses/useBills'
+import { AccountSelect } from '@/modules/finance/AccountSelect'
 import { useFinance } from '@/modules/finance/useFinance'
-import { accountName, monthEntries, statementsAround, totals, type Entry } from './month-entries'
+import { useRecurring } from '@/modules/recurring/useRecurring'
+import { monthEntries, statementsAround, totals, type Entry } from './month-entries'
 import { TransactionFormDialog } from './TransactionFormDialog'
 import type { Transaction } from './types'
 import { useTransactions } from './useTransactions'
@@ -39,10 +39,8 @@ export function TransactionsScreen() {
   useValuesHidden()
   const finance = useFinance()
   const tx = useTransactions()
-  const bills = useBills()
-  const { monthRows } = bills
-  const subs = useSubscriptions()
-  const loading = finance.loading || tx.loading || bills.loading || subs.loading
+  const recurring = useRecurring()
+  const loading = finance.loading || tx.loading || recurring.loading
   const now = today()
 
   const [month, setMonth] = useState(currentMonth())
@@ -58,11 +56,10 @@ export function TransactionsScreen() {
       monthEntries(month, {
         transactions: tx.transactions,
         accounts,
-        billRows: monthRows(month),
-        subscriptions: subs.all,
-        statements: statementsAround(finance.cards, month, tx.transactions, tx.statements, subs.all, now),
+        recurring: recurring.all,
+        statements: statementsAround(finance.cards, month, tx.transactions, tx.statements, recurring.all, now),
       }),
-    [month, tx.transactions, tx.statements, accounts, monthRows, subs.all, finance.cards, now],
+    [month, tx.transactions, tx.statements, accounts, recurring.all, finance.cards, now],
   )
 
   const filtered = entries.filter((e) => {
@@ -111,7 +108,7 @@ export function TransactionsScreen() {
           )}
         </div>
 
-        <section className="mx-4 grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-3 lg:mx-6">
+        <StatStrip className="grid-cols-2 sm:grid-cols-3">
           <Stat label="Saídas" value={formatMoney(spent)} loading={loading} />
           <Stat label="Entradas" value={formatMoney(received)} loading={loading} tone="up" />
           <Stat
@@ -121,7 +118,7 @@ export function TransactionsScreen() {
             tone={received - spent >= 0 ? 'up' : 'down'}
             className="col-span-2 sm:col-span-1"
           />
-        </section>
+        </StatStrip>
 
         <div className="grid gap-4 px-4 lg:px-6 @5xl/main:grid-cols-[1fr_20rem]">
           <div className="flex min-w-0 flex-col gap-3">
@@ -130,34 +127,15 @@ export function TransactionsScreen() {
                 <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
                 <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar" className="pl-8" aria-label="Buscar lançamentos" />
               </div>
-              <Select value={accountFilter} onValueChange={setAccountFilter}>
-                <SelectTrigger className="w-48" aria-label="Conta ou cartão">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={ALL}>Todas as contas</SelectItem>
-                  {finance.cards.length > 0 && (
-                    <SelectGroup>
-                      <SelectLabel>Cartões</SelectLabel>
-                      {finance.cards.map((a) => (
-                        <SelectItem key={a.id} value={a.id}>
-                          {accountName(a)}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  )}
-                  {finance.accounts.length > 0 && (
-                    <SelectGroup>
-                      <SelectLabel>Contas</SelectLabel>
-                      {finance.accounts.map((a) => (
-                        <SelectItem key={a.id} value={a.id}>
-                          {accountName(a)}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  )}
-                </SelectContent>
-              </Select>
+              <AccountSelect
+                value={accountFilter}
+                onChange={setAccountFilter}
+                accounts={accounts}
+                emptyValue={ALL}
+                emptyLabel="Todas as contas"
+                className="w-48"
+                aria-label="Conta ou cartão"
+              />
               {filtering && (
                 <Button
                   variant="ghost"
@@ -288,19 +266,6 @@ export function TransactionsScreen() {
         </AlertDialogContent>
       </AlertDialog>
     </>
-  )
-}
-
-function Stat({ label, value, loading, tone, className }: { label: string; value: string; loading: boolean; tone?: 'up' | 'down'; className?: string }) {
-  return (
-    <div className={cn('flex min-w-0 flex-col gap-1 bg-card p-3 sm:p-4', className)}>
-      <span className="truncate text-xs tracking-wider text-muted-foreground uppercase">{label}</span>
-      {loading ? (
-        <Skeleton className="h-7 w-24" />
-      ) : (
-        <span className={cn('truncate text-lg font-semibold tabular-nums sm:text-xl', tone === 'up' && 'text-primary', tone === 'down' && 'text-destructive')}>{value}</span>
-      )}
-    </div>
   )
 }
 

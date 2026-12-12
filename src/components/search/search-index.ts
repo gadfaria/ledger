@@ -1,12 +1,11 @@
 import type { LucideIcon } from "lucide-react"
-import { CreditCardIcon, LandmarkIcon, PiggyBankIcon, ReceiptTextIcon, RepeatIcon, ShoppingBagIcon } from "lucide-react"
+import { CreditCardIcon, LandmarkIcon, PiggyBankIcon, RepeatIcon, ShoppingBagIcon } from "lucide-react"
 import { categoryLabel } from "@/domain/categories"
 import { formatDate, formatMoney } from "@/lib/format"
-import { CYCLES, type Subscription } from "@/modules/expenses/subscription-types"
-import { BILLS_HREF, billFrequency, scheduleLabel, type Bill } from "@/modules/expenses/types"
 import { ACCOUNT_TYPES, INVESTMENT_KINDS, accountLabel, cardLabel, type Account, type Investment } from "@/modules/finance/types"
-import type { Transaction } from "@/modules/transactions/types"
 import type { InstitutionGroup } from "@/modules/finance/useFinance"
+import { RECURRING_HREF, scheduleLabel, type Recurring } from "@/modules/recurring/types"
+import type { Transaction } from "@/modules/transactions/types"
 
 export interface SearchItem {
   id: string
@@ -23,9 +22,8 @@ export interface SearchSources {
   accountGroups: InstitutionGroup[]
   cards: Account[]
   investments: Investment[]
-  bills: Bill[]
   transactions: Transaction[]
-  subscriptions: Subscription[]
+  recurring: Recurring[]
 }
 
 const clean = (parts: (string | undefined | false)[]) => parts.filter(Boolean).join(" · ")
@@ -76,22 +74,6 @@ export function buildSearchIndex(s: SearchSources): SearchItem[] {
     })
   }
 
-  for (const bill of s.bills) {
-    items.push({
-      id: `bill-${bill.id}`,
-      group: "Contas a pagar",
-      icon: ReceiptTextIcon,
-      title: bill.name,
-      subtitle: clean([
-        scheduleLabel(bill),
-        bill.estimate ? `~${formatMoney(bill.estimate)}` : undefined,
-        bill.endMonth && billFrequency(bill) !== "once" && "encerrada",
-      ]),
-      keywords: [categoryLabel(bill.category), bill.notes, "conta"],
-      href: BILLS_HREF,
-    })
-  }
-
   const accounts = new Map([...s.cards, ...s.accountGroups.flatMap((g) => g.accounts.map((a) => a.account))].map((a) => [a.id, a]))
   const groupTotals = new Map<string, number>()
   for (const t of s.transactions) if (t.installment) groupTotals.set(t.installment.groupId, (groupTotals.get(t.installment.groupId) ?? 0) + t.amount)
@@ -118,19 +100,21 @@ export function buildSearchIndex(s: SearchSources): SearchItem[] {
     })
   }
 
-  for (const subscription of s.subscriptions) {
+  for (const item of s.recurring) {
+    const account = accounts.get(item.accountId)
     items.push({
-      id: `sub-${subscription.id}`,
-      group: "Assinaturas",
+      id: `recurring-${item.id}`,
+      group: "Recorrentes",
       icon: RepeatIcon,
-      title: subscription.name,
+      title: item.name,
       subtitle: clean([
-        `${formatMoney(subscription.amount)} ${CYCLES[subscription.cycle].label.toLowerCase()}`,
-        subscription.paymentMethod,
-        subscription.cancelledAt && "cancelada",
+        `${item.kind === "income" ? "+" : ""}${item.variable ? "~" : ""}${formatMoney(item.amount)}`,
+        scheduleLabel(item),
+        account && (account.name || account.institution),
+        item.endDate && "encerrada",
       ]),
-      keywords: [categoryLabel(subscription.category), subscription.notes, "assinatura"],
-      href: "#/expenses/subscriptions",
+      keywords: [categoryLabel(item.category), item.notes, item.kind === "income" ? "entrada" : "conta assinatura"],
+      href: RECURRING_HREF,
     })
   }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { Subscription } from '@/modules/expenses/subscription-types'
 import type { Account } from '@/modules/finance/types'
+import type { Recurring } from '@/modules/recurring/types'
 import { monthEntries, statementsAround, totals, type Entry } from './month-entries'
 import type { Statement, Transaction } from './types'
 
@@ -23,28 +23,28 @@ const tx = (id: string, fields: Partial<Transaction>): Transaction => ({
   ...fields,
 })
 
-const netflix: Subscription = {
+const netflix: Recurring = {
   ...syncable,
   id: 'netflix',
+  kind: 'expense',
   name: 'Netflix',
   category: 'streaming',
   amount: 4490,
-  cycle: 'monthly',
+  variable: false,
+  frequency: 'monthly',
   startDate: '2026-01-20',
-  paymentMethod: 'Nubank',
-  cardId: card.id,
+  endDate: '',
+  accountId: card.id,
   url: '',
   notes: '',
-  cancelledAt: '',
 }
 
-function entriesOf(month: string, transactions: Transaction[], records: Statement[] = [], subscriptions: Subscription[] = []) {
+function entriesOf(month: string, transactions: Transaction[], records: Statement[] = [], recurring: Recurring[] = []) {
   return monthEntries(month, {
     transactions,
     accounts: [card, checking],
-    billRows: [],
-    subscriptions,
-    statements: statementsAround([card], month, transactions, records, subscriptions, '2026-12-12'),
+    recurring,
+    statements: statementsAround([card], month, transactions, records, recurring, '2026-12-12'),
   })
 }
 
@@ -93,5 +93,14 @@ describe('monthEntries', () => {
       ['Gastos não detalhados', 2510],
     ])
     expect(sum(entries)).toBe(10000)
+  })
+
+  it('lists a recurring item until a transaction is entered for that date', () => {
+    const rent: Recurring = { ...netflix, id: 'rent', name: 'Aluguel', category: 'rent', amount: 280000, variable: true, startDate: '2026-01-05', accountId: checking.id }
+    expect(entriesOf('2026-10', [], [], [rent]).map((e) => [e.description, e.date, e.note, e.href])).toEqual([['Aluguel', '2026-10-05', 'estimado', '#/recurring']])
+    const paid = tx('paid', { description: 'Aluguel', amount: 279000, date: '2026-10-04', accountId: checking.id, statementMonth: undefined, recurring: { id: 'rent', date: '2026-10-05' } })
+    const pending = { ...paid, id: 'pending', date: '2026-11-05', pending: true, recurring: { id: 'rent', date: '2026-11-05' } }
+    expect(entriesOf('2026-10', [paid], [], [rent]).map((e) => [e.key, e.amount])).toEqual([['paid', 279000]])
+    expect(entriesOf('2026-11', [pending], [], [rent]).map((e) => [e.key, e.note])).toEqual([['pending', 'a pagar']])
   })
 })

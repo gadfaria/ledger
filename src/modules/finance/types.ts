@@ -115,3 +115,9 @@ export function investmentReturn(investment: Pick<Investment, 'amount' | 'invest
 export function accountLabel(account: Account): string {
   return account.name.trim() || ACCOUNT_TYPES[account.type]
 }
+
+/** "Nubank Ultravioleta" for a card, "Nubank · Conta corrente" for an account. */
+export function accountName(account: Account): string {
+  if (isCard(account)) return account.name || account.institution
+  return [account.institution, accountLabel(account)].filter(Boolean).join(' · ')
+}

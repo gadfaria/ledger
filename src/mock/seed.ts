@@ -3,9 +3,8 @@ import { SCHEMA_VERSION } from '@/domain/types'
 import type { CategoryId } from '@/domain/categories'
 import { addDays, addMonths, currentMonth, dayOfMonth, shiftMonth, today } from '@/lib/format'
 import { buildStatement, firstStatementMonth, splitPurchase } from '@/modules/cards/statements'
-import type { Bill, BillPayment, BillsData } from '@/modules/expenses/types'
-import type { Subscription, SubscriptionsData } from '@/modules/expenses/subscription-types'
 import type { Account, BalanceEntry, FinanceData, Investment } from '@/modules/finance/types'
+import { occurrencesUpTo, type Recurring, type RecurringData } from '@/modules/recurring/types'
 import type { Statement, Transaction, TransactionsData } from '@/modules/transactions/types'
 
 /** Example data for demo mode, dated relative to today so the current month always has something. */
@@ -13,14 +12,13 @@ export function seedCollections(): Record<string, object> {
   const finance = seedFinance()
   const account = (name: string) => finance.accounts.find((a) => a.name === name)!
   const checking = finance.accounts.find((a) => a.institution === 'Nubank' && a.type === 'checking')!
-  const subscriptions = seedSubscriptions(account('Nubank'), account('Itaú Personnalité'))
+  const recurring = seedRecurring(account('Nubank'), account('Itaú Personnalité'), checking)
   return {
     finance: { schemaVersion: SCHEMA_VERSION, ...finance },
-    expenses: { schemaVersion: SCHEMA_VERSION, ...seedBills() },
-    subscriptions: { schemaVersion: SCHEMA_VERSION, ...subscriptions },
+    recurring: { schemaVersion: SCHEMA_VERSION, ...recurring },
     transactions: {
       schemaVersion: SCHEMA_VERSION,
-      ...seedTransactions(account('Nubank'), account('Itaú Personnalité'), checking, subscriptions.subscriptions),
+      ...seedTransactions(account('Nubank'), account('Itaú Personnalité'), checking, recurring.recurring),
     },
   }
 }
@@ -74,57 +72,7 @@ function seedFinance(): FinanceData {
   return { accounts, balances, investments }
 }
 
-function seedBills(): BillsData {
-  const month = currentMonth()
-  const bills: Bill[] = []
-  const payments: BillPayment[] = []
-
-  function bill(fields: Partial<Bill> & Pick<Bill, 'name' | 'category' | 'dueDay' | 'estimate'>): Bill {
-    const b: Bill = {
-      ...newSyncable(),
-      frequency: 'monthly',
-      paymentMethod: 'boleto',
-      startMonth: shiftMonth(month, -12),
-      endMonth: '',
-      notes: '',
-      ...fields,
-    }
-    bills.push(b)
-    return b
-  }
-
-  /** Real amounts for past months (paid), and the current month paid only if its due day has passed. */
-  function history(b: Bill, amount: (i: number) => number, months = 6) {
-    for (let i = months; i >= 0; i -= 1) {
-      const m = shiftMonth(month, -i)
-      const dueDate = dayOfMonth(m, b.dueDay)
-      if (i === 0 && dueDate >= today()) continue
-      payments.push({
-        ...newSyncable(),
-        billId: b.id,
-        month: m,
-        amount: reais(amount(i)),
-        dueDate,
-        paidAt: addDays(dueDate, -1),
-        notes: '',
-        attachments: [],
-      })
-    }
-  }
-
-  history(bill({ name: 'Aluguel', category: 'rent', dueDay: 5, estimate: reais(2_800), paymentMethod: 'pix' }), () => 2_800)
-  history(bill({ name: 'Condomínio', category: 'condo', dueDay: 10, estimate: reais(780) }), (i) => 760 + (i % 3) * 15)
-  history(bill({ name: 'Luz (Enel)', category: 'electricity', dueDay: 15, estimate: reais(220), paymentMethod: 'autoDebit' }), (i) => 180 + Math.abs(Math.sin(i)) * 90)
-  history(bill({ name: 'Água (Sabesp)', category: 'water', dueDay: 20, estimate: reais(95), paymentMethod: 'autoDebit' }), (i) => 82 + (i % 4) * 6)
-  bill({ name: 'Gás', category: 'gas', dueDay: 25, estimate: reais(60) })
-  history(bill({ name: 'Internet Vivo Fibra', category: 'internet', dueDay: 12, estimate: reais(120), paymentMethod: 'card' }), () => 119.9)
-  bill({ name: 'IPTU', category: 'taxes', dueDay: 10, estimate: reais(1_850), frequency: 'yearly', startMonth: `${month.slice(0, 4)}-02` })
-  bill({ name: 'IPVA', category: 'taxes', dueDay: 20, estimate: reais(2_340), frequency: 'yearly', startMonth: `${month.slice(0, 4)}-01` })
-
-  return { bills, payments }
-}
-
-function seedTransactions(nubank: Account, itau: Account, checking: Account, subscriptions: Subscription[]): TransactionsData {
+function seedTransactions(nubank: Account, itau: Account, checking: Account, recurring: Recurring[]): TransactionsData {
   const now = today()
   const transactions: Transaction[] = []
   const statements: Statement[] = []
@@ -154,11 +102,32 @@ function seedTransactions(nubank: Account, itau: Account, checking: Account, sub
   add(itau, 'Cinemark', 'leisure', 96, 18)
   add(itau, 'Curso de inglês online', 'education', 1_188, 40, 12)
 
-  // Money in and out of the checking account: salary on the 5th, a few Pix
-  for (let i = 3; i >= 0; i -= 1) {
-    const date = dayOfMonth(shiftMonth(currentMonth(), -i), 5)
-    if (date > now) continue
-    transactions.push({ ...newSyncable(), kind: 'income', amount: reais(12_400), date, description: 'Salário', category: 'salary', accountId: checking.id, notes: '' })
+  // Recurring items on the checking account: bills paid a day early, the salary on its day
+  const varying: Record<string, (i: number) => number> = {
+    Condomínio: (i) => 760 + (i % 3) * 15,
+    'Luz (Enel)': (i) => 180 + Math.abs(Math.sin(i)) * 90,
+    'Água (Sabesp)': (i) => 82 + (i % 4) * 6,
+    Gás: (i) => 52 + (i % 2) * 9,
+  }
+  for (const item of recurring) {
+    if (item.accountId !== checking.id) continue
+    const dates = occurrencesUpTo(item, currentMonth(), 7)
+    dates.forEach((date, i) => {
+      const income = item.kind === 'income'
+      if (income ? date > now : date >= now) return
+      const amount = varying[item.name] ? reais(varying[item.name](dates.length - 1 - i)) : item.amount
+      transactions.push({
+        ...newSyncable(),
+        kind: item.kind,
+        amount,
+        date: income ? date : addDays(date, -1),
+        description: item.name,
+        category: item.category,
+        accountId: checking.id,
+        recurring: { id: item.id, date },
+        notes: '',
+      })
+    })
   }
   add(checking, 'Pix — diarista', 'services', 220, 8)
   add(checking, 'Feira', 'groceries', 74, 10)
@@ -169,7 +138,7 @@ function seedTransactions(nubank: Account, itau: Account, checking: Account, sub
     const open = firstStatementMonth(card.card!, now)
     for (let k = 1; k <= 4; k += 1) {
       const month = shiftMonth(open, -k)
-      const view = buildStatement(card, month, transactions, [], subscriptions, now)
+      const view = buildStatement(card, month, transactions, [], recurring, now)
       if (view.dueDate >= now) continue
       const unitemized = k === 1 ? 0 : reais((card === nubank ? 1_900 : 850) + k * 120)
       statements.push({
@@ -187,28 +156,42 @@ function seedTransactions(nubank: Account, itau: Account, checking: Account, sub
   return { transactions, statements }
 }
 
-function seedSubscriptions(nubank: Account, itau: Account): SubscriptionsData {
+function seedRecurring(nubank: Account, itau: Account, checking: Account): RecurringData {
   const now = today()
-  const sub = (fields: Pick<Subscription, 'name' | 'category' | 'amount' | 'cycle' | 'startDate'> & Partial<Subscription>): Subscription => ({
+  const year = now.slice(0, 4)
+  // Bills on the checking account start six months back, so every past one has been paid
+  const since = (day: number) => dayOfMonth(shiftMonth(currentMonth(), -6), day)
+  const item = (fields: Pick<Recurring, 'name' | 'category' | 'amount' | 'startDate'> & Partial<Recurring>): Recurring => ({
     ...newSyncable(),
-    paymentMethod: nubank.name,
-    cardId: nubank.id,
+    kind: 'expense',
+    variable: false,
+    frequency: 'monthly',
+    endDate: '',
+    accountId: checking.id,
     url: '',
     notes: '',
-    cancelledAt: '',
     ...fields,
   })
 
   return {
-    subscriptions: [
-      sub({ name: 'Netflix', category: 'streaming', amount: reais(44.9), cycle: 'monthly', startDate: addMonths(now, -30), url: 'https://www.netflix.com/account' }),
-      sub({ name: 'Spotify Família', category: 'streaming', amount: reais(34.9), cycle: 'monthly', startDate: addDays(addMonths(now, -20), 5) }),
-      sub({ name: 'iCloud+ 200 GB', category: 'software', amount: reais(14.9), cycle: 'monthly', startDate: addDays(addMonths(now, -40), -3) }),
-      sub({ name: 'Amazon Prime', category: 'streaming', amount: reais(166.8), cycle: 'yearly', startDate: addDays(addMonths(now, -11), 12), paymentMethod: itau.name, cardId: itau.id }),
-      sub({ name: 'Smart Fit', category: 'fitness', amount: reais(129.9), cycle: 'monthly', startDate: addDays(addMonths(now, -9), 8), paymentMethod: 'Débito automático', cardId: undefined }),
-      sub({ name: 'Plano de celular Claro', category: 'internet', amount: reais(69.9), cycle: 'monthly', startDate: addDays(addMonths(now, -24), 1) }),
-      sub({ name: 'Seguro residencial', category: 'insurance', amount: reais(312), cycle: 'semiannual', startDate: addDays(addMonths(now, -5), 20), paymentMethod: itau.name, cardId: itau.id }),
-      sub({ name: 'Disney+', category: 'streaming', amount: reais(33.9), cycle: 'monthly', startDate: addMonths(now, -15), cancelledAt: addMonths(now, -2) }),
+    recurring: [
+      item({ name: 'Salário', kind: 'income', category: 'salary', amount: reais(12_400), startDate: since(5) }),
+      item({ name: 'Aluguel', category: 'rent', amount: reais(2_800), startDate: since(5), notes: 'Pix para a imobiliária' }),
+      item({ name: 'Condomínio', category: 'condo', amount: reais(780), variable: true, startDate: since(10) }),
+      item({ name: 'Luz (Enel)', category: 'electricity', amount: reais(220), variable: true, startDate: since(15) }),
+      item({ name: 'Água (Sabesp)', category: 'water', amount: reais(95), variable: true, startDate: since(20) }),
+      item({ name: 'Gás', category: 'gas', amount: reais(60), variable: true, startDate: since(25) }),
+      item({ name: 'Smart Fit', category: 'fitness', amount: reais(129.9), startDate: since(18), url: 'https://www.smartfit.com.br' }),
+      item({ name: 'IPTU', category: 'taxes', amount: reais(1_850), frequency: 'yearly', startDate: `${year}-02-10` }),
+      item({ name: 'IPVA', category: 'taxes', amount: reais(2_340), frequency: 'yearly', startDate: `${year}-01-20` }),
+      item({ name: 'Internet Vivo Fibra', category: 'internet', amount: reais(119.9), startDate: since(12), accountId: nubank.id }),
+      item({ name: 'Netflix', category: 'streaming', amount: reais(44.9), startDate: addMonths(now, -30), accountId: nubank.id, url: 'https://www.netflix.com/account' }),
+      item({ name: 'Spotify Família', category: 'streaming', amount: reais(34.9), startDate: addDays(addMonths(now, -20), 5), accountId: nubank.id }),
+      item({ name: 'iCloud+ 200 GB', category: 'software', amount: reais(14.9), startDate: addDays(addMonths(now, -40), -3), accountId: nubank.id }),
+      item({ name: 'Plano de celular Claro', category: 'internet', amount: reais(69.9), startDate: addDays(addMonths(now, -24), 1), accountId: nubank.id }),
+      item({ name: 'Amazon Prime', category: 'streaming', amount: reais(166.8), frequency: 'yearly', startDate: addDays(addMonths(now, -11), 12), accountId: itau.id }),
+      item({ name: 'Seguro residencial', category: 'insurance', amount: reais(312), frequency: 'semiannual', startDate: addDays(addMonths(now, -5), 20), accountId: itau.id }),
+      item({ name: 'Disney+', category: 'streaming', amount: reais(33.9), startDate: addMonths(now, -15), endDate: addMonths(now, -2), accountId: nubank.id }),
     ],
   }
 }

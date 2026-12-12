@@ -4,7 +4,7 @@ import type { Attachment } from '@/domain/types'
 import { useAttachments } from '@/storage/useAttachments'
 import { useCollection } from '@/storage/useCollection'
 import { rewritePurchase } from './purchases'
-import type { PurchaseInput, Statement, Transaction, TransactionsData } from './types'
+import type { PurchaseInput, Statement, Transaction, TransactionInput, TransactionsData } from './types'
 
 const EMPTY: TransactionsData = { transactions: [], statements: [] }
 
@@ -40,11 +40,42 @@ export function useTransactions() {
     [save, groupOf],
   )
 
-  /** Deletes a transaction, or every installment of its purchase. */
-  const deleteTransaction = useCallback(
-    (transaction: Transaction) => save({ transactions: groupOf(transaction).map((t) => touch(t, { deleted: true })) }),
-    [save, groupOf],
+  /**
+   * Creates or updates one transaction that is not split in installments (a paid bill, a salary);
+   * uploads new files first and trashes removed ones after.
+   */
+  const saveTransaction = useCallback(
+    async (input: TransactionInput, existing?: Transaction, newFiles: File[] = [], removed: Attachment[] = []) => {
+      const uploaded = newFiles.length ? await attachments.upload(newFiles) : []
+      if (uploaded === null) return false
+      const removedIds = new Set(removed.map((a) => a.id))
+      const kept = (existing?.attachments ?? []).filter((a) => !removedIds.has(a.id))
+      const next = { ...input, attachments: [...kept, ...uploaded] }
+      const ok = await save({ transactions: [existing ? touch(existing, next) : { ...newSyncable(), ...next }] })
+      if (ok && removed.length) await attachments.trash(removed)
+      return ok
+    },
+    [save, attachments],
   )
+
+  const updateTransaction = useCallback(
+    (transaction: Transaction, changes: Partial<TransactionInput>) => save({ transactions: [touch(transaction, changes)] }),
+    [save],
+  )
+
+  /** Deletes transactions with their files. */
+  const deleteTransactions = useCallback(
+    async (list: Transaction[]) => {
+      if (!list.length) return true
+      const ok = await save({ transactions: list.map((t) => touch(t, { deleted: true })) })
+      if (ok) await attachments.trash(list.flatMap((t) => t.attachments ?? []))
+      return ok
+    },
+    [save, attachments],
+  )
+
+  /** Deletes a transaction, or every installment of its purchase, with their files. */
+  const deleteTransaction = useCallback((transaction: Transaction) => deleteTransactions(groupOf(transaction)), [deleteTransactions, groupOf])
 
   /** Changes the category of a transaction and the rest of its purchase. */
   const setCategory = useCallback(
@@ -102,7 +133,7 @@ export function useTransactions() {
         transactions: transactions.map((t) => touch(t, { deleted: true })),
         statements: records.map((s) => touch(s, { deleted: true })),
       })
-      if (ok) await attachments.trash(records.flatMap((s) => s.attachments))
+      if (ok) await attachments.trash([...records.flatMap((s) => s.attachments), ...transactions.flatMap((t) => t.attachments ?? [])])
       return ok
     },
     [save, live, attachments],
@@ -114,7 +145,10 @@ export function useTransactions() {
     statements: live.statements,
     groupOf,
     savePurchase,
+    saveTransaction,
+    updateTransaction,
     deleteTransaction,
+    deleteTransactions,
     setCategory,
     saveStatement,
     importStatement,

@@ -10,10 +10,9 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command"
-import { MODULES, SUB_PAGES } from "@/modules"
-import { useBills } from "@/modules/expenses/useBills"
-import { useSubscriptions } from "@/modules/expenses/useSubscriptions"
+import { MODULES } from "@/modules"
 import { useFinance } from "@/modules/finance/useFinance"
+import { useRecurring } from "@/modules/recurring/useRecurring"
 import { useTransactions } from "@/modules/transactions/useTransactions"
 import { buildSearchIndex, normalize, type SearchItem } from "./search-index"
 
@@ -51,10 +50,9 @@ export function SearchDialog({ open, onOpenChange }: { open: boolean; onOpenChan
 function SearchPanel({ onNavigate }: { onNavigate: () => void }) {
   const [search, setSearch] = useState("")
   const finance = useFinance()
-  const bills = useBills()
-  const subs = useSubscriptions()
+  const recurring = useRecurring()
   const tx = useTransactions()
-  const loading = finance.loading || bills.loading || subs.loading || tx.loading
+  const loading = finance.loading || recurring.loading || tx.loading
 
   const items = loading
     ? []
@@ -62,9 +60,8 @@ function SearchPanel({ onNavigate }: { onNavigate: () => void }) {
         accountGroups: finance.groups,
         cards: finance.cards,
         investments: [...finance.activeInvestments, ...finance.redeemedInvestments],
-        bills: bills.bills,
         transactions: tx.transactions,
-        subscriptions: [...subs.active, ...subs.cancelled].map((r) => r.subscription),
+        recurring: recurring.all,
       })
 
   const groups = new Map<string, SearchItem[]>()
@@ -101,17 +98,6 @@ function SearchPanel({ onNavigate }: { onNavigate: () => void }) {
             >
               <module.icon />
               {module.name}
-            </CommandItem>
-          ))}
-          {SUB_PAGES.map((page) => (
-            <CommandItem
-              key={page.href}
-              value={`page-${page.href} ${page.name}`}
-              keywords={["ir para", "página"]}
-              onSelect={() => go(page.href)}
-            >
-              <page.icon />
-              {page.name}
             </CommandItem>
           ))}
         </CommandGroup>

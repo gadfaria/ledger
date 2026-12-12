@@ -22,15 +22,15 @@ import {
   findDuplicates,
   guessStatementMonth,
   learnCategories,
-  markSubscriptions,
+  markRecurring,
   parseNubankCsv,
   statementTotal,
   suggestCategory,
   toPurchase,
   type ImportRow,
 } from './nubank-import'
-import type { Subscription } from '@/modules/expenses/subscription-types'
 import { cardLabel, type Account } from '@/modules/finance/types'
+import type { Recurring } from '@/modules/recurring/types'
 import type { PurchaseInput, Transaction } from '@/modules/transactions/types'
 
 interface ImportStatementDialogProps {
@@ -40,7 +40,7 @@ interface ImportStatementDialogProps {
   /** The card to start with; the first one otherwise */
   cardId?: string
   transactions: Transaction[]
-  subscriptions: Subscription[]
+  recurring: Recurring[]
   /** `amount` is the statement's real amount, or null to leave it as it is */
   onImport: (card: Account, month: string, inputs: PurchaseInput[], amount: number | null) => Promise<boolean>
 }
@@ -62,10 +62,10 @@ interface LoadedFile {
 const KIND_LABELS = {
   payment: 'Pagamento da fatura anterior',
   credit: 'Crédito ou estorno: entra como devolução',
-  subscription: 'Já está em Assinaturas',
+  recurring: 'Já está em Recorrentes',
 } as const
 
-function ImportForm({ cards, cardId, transactions, subscriptions, onImport, onOpenChange }: ImportStatementDialogProps) {
+function ImportForm({ cards, cardId, transactions, recurring, onImport, onOpenChange }: ImportStatementDialogProps) {
   const [selectedCardId, setSelectedCardId] = useState(cardId ?? cards[0]?.id ?? '')
   const [file, setFile] = useState<LoadedFile | null>(null)
   const [pickedMonth, setPickedMonth] = useState<string | null>(null)
@@ -80,7 +80,7 @@ function ImportForm({ cards, cardId, transactions, subscriptions, onImport, onOp
   const days = card?.card ?? { dueDay: 1, closingDay: 0 }
   const learned = useMemo(() => learnCategories(transactions), [transactions])
   // A statement has a few dozen rows: cheap enough to work out on every render
-  const rows = file && card ? markSubscriptions(file.rows, subscriptions, card.id) : []
+  const rows = file && card ? markRecurring(file.rows, recurring, card.id) : []
   const month = pickedMonth ?? (file && card ? guessStatementMonth(file.name, file.rows, days) : null) ?? currentMonth()
   const duplicates = card ? findDuplicates(rows, transactions, card.id, month) : new Set<number>()
 
@@ -113,7 +113,7 @@ function ImportForm({ cards, cardId, transactions, subscriptions, onImport, onOp
   const counts = {
     new: rows.filter(isNew).length,
     duplicate: rows.filter((r) => (r.kind === 'purchase' || r.kind === 'credit') && duplicates.has(r.line)).length,
-    subscription: rows.filter((r) => r.kind === 'subscription').length,
+    recurring: rows.filter((r) => r.kind === 'recurring').length,
   }
 
   return (
@@ -190,7 +190,7 @@ function ImportForm({ cards, cardId, transactions, subscriptions, onImport, onOp
             <p className="pb-2 text-sm text-muted-foreground">
               {counts.new} {counts.new === 1 ? 'lançamento novo' : 'lançamentos novos'}
               {counts.duplicate > 0 && ` · ${counts.duplicate} já ${counts.duplicate === 1 ? 'registrada' : 'registradas'}`}
-              {counts.subscription > 0 && ` · ${counts.subscription} ${counts.subscription === 1 ? 'assinatura' : 'assinaturas'}`}
+              {counts.recurring > 0 && ` · ${counts.recurring} ${counts.recurring === 1 ? 'recorrente' : 'recorrentes'}`}
             </p>
           </div>
 

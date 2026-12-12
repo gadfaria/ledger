@@ -12,11 +12,11 @@ import { daysAgo, daysUntil, formatDate, formatMoney, formatMonth, shiftMonth, t
 import { useValuesHidden } from '@/lib/privacy'
 import { cn } from '@/lib/utils'
 import { buildStatement, type StatementView } from '@/modules/cards/statements'
-import { useBills } from '@/modules/expenses/useBills'
-import { useSubscriptions } from '@/modules/expenses/useSubscriptions'
-import { cardLabel, type Account } from '@/modules/finance/types'
+import { accountName, cardLabel, type Account } from '@/modules/finance/types'
 import { useFinance, valueAt } from '@/modules/finance/useFinance'
-import { accountName, monthEntries, statementsAround } from '@/modules/transactions/month-entries'
+import { occurrencesIn, RECURRING_HREF } from '@/modules/recurring/types'
+import { useRecurring } from '@/modules/recurring/useRecurring'
+import { monthEntries, statementsAround } from '@/modules/transactions/month-entries'
 import { useTransactions } from '@/modules/transactions/useTransactions'
 import { cumulativeByDay, dueSoon as dueWithin, nextStatements, type Due } from './overview-data'
 
@@ -35,11 +35,8 @@ export function OverviewScreen() {
   useValuesHidden()
   const finance = useFinance()
   const tx = useTransactions()
-  const bills = useBills()
-  // useBills returns a new object each render; its functions are the stable part
-  const { monthRows } = bills
-  const subs = useSubscriptions()
-  const loading = finance.loading || tx.loading || bills.loading || subs.loading
+  const recurring = useRecurring()
+  const loading = finance.loading || tx.loading || recurring.loading
 
   const now = today()
   const month = now.slice(0, 7)
@@ -48,8 +45,8 @@ export function OverviewScreen() {
 
   const accounts = useMemo(() => [...finance.cards, ...finance.accounts], [finance.cards, finance.accounts])
   const statementOf = useCallback(
-    (card: Account, m: string) => buildStatement(card, m, tx.transactions, tx.statements, subs.all, now),
-    [tx.transactions, tx.statements, subs.all, now],
+    (card: Account, m: string) => buildStatement(card, m, tx.transactions, tx.statements, recurring.all, now),
+    [tx.transactions, tx.statements, recurring.all, now],
   )
 
   const spending = useMemo(() => {
@@ -57,9 +54,8 @@ export function OverviewScreen() {
       monthEntries(m, {
         transactions: tx.transactions,
         accounts,
-        billRows: monthRows(m),
-        subscriptions: subs.all,
-        statements: statementsAround(finance.cards, m, tx.transactions, tx.statements, subs.all, now),
+        recurring: recurring.all,
+        statements: statementsAround(finance.cards, m, tx.transactions, tx.statements, recurring.all, now),
       })
     const curNow = cumulativeByDay(entriesOf(month), month)
     const curPrev = cumulativeByDay(entriesOf(lastMonth), lastMonth)
@@ -72,12 +68,18 @@ export function OverviewScreen() {
     const soFar = curNow[day - 1] ?? 0
     const prevSoFar = curPrev[Math.min(day, curPrev.length) - 1] ?? 0
     return { points, soFar, prevSoFar, monthTotal: curNow.at(-1) ?? 0 }
-  }, [tx.transactions, tx.statements, accounts, monthRows, subs.all, finance.cards, now, month, lastMonth, day])
+  }, [tx.transactions, tx.statements, accounts, recurring.all, finance.cards, now, month, lastMonth, day])
 
   const statements = useMemo(() => nextStatements(finance.cards, now, statementOf), [finance.cards, now, statementOf])
+  const cardIds = useMemo(() => new Set(finance.cards.map((c) => c.id)), [finance.cards])
   const dueSoon = useMemo(
-    () => dueWithin([lastMonth, month, shiftMonth(month, 1)].flatMap((m) => monthRows(m)), statements, now),
-    [monthRows, statements, lastMonth, month, now],
+    () =>
+      dueWithin(
+        [lastMonth, month, shiftMonth(month, 1)].flatMap((m) => occurrencesIn(m, recurring.all, tx.transactions, cardIds, now)),
+        statements,
+        now,
+      ),
+    [recurring.all, tx.transactions, cardIds, statements, lastMonth, month, now],
   )
   const recent = tx.transactions.filter((t) => t.date <= now).slice(0, 7)
   const names = new Map(accounts.map((a) => [a.id, accountName(a)]))
@@ -120,7 +122,7 @@ export function OverviewScreen() {
       value: next ? formatMoney(next.amount) : '—',
       note: next ? `${next.name} · ${inDays(next.dueDate)}` : 'nada nos próximos 30 dias',
       tone: next && daysUntil(next.dueDate) <= 3 ? 'warn' : undefined,
-      href: next?.href ?? '#/expenses',
+      href: next?.href ?? RECURRING_HREF,
     },
   ]
 
@@ -394,7 +396,7 @@ function statementSlices(row: StatementView): { label: string; amount: number }[
   const totals = new Map<string, number>()
   const add = (label: string, amount: number) => totals.set(label, (totals.get(label) ?? 0) + amount)
   for (const t of row.transactions) add(categoryLabel(t.category), t.kind === 'income' ? -t.amount : t.amount)
-  for (const c of row.charges) add(categoryLabel(c.subscription.category), c.subscription.amount)
+  for (const c of row.charges) add(categoryLabel(c.item.category), c.item.amount)
   const sorted = [...totals].map(([label, amount]) => ({ label, amount })).sort((a, b) => b.amount - a.amount)
   const top = sorted.slice(0, 4)
   const rest = row.amount - top.reduce((s, x) => s + x.amount, 0)

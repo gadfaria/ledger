@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import type { Subscription } from '@/modules/expenses/subscription-types'
+import type { Recurring } from '@/modules/recurring/types'
 import type { Transaction } from '@/modules/transactions/types'
 import {
   findDuplicates,
   guessStatementMonth,
   learnCategories,
-  markSubscriptions,
+  markRecurring,
   parseNubankCsv,
   statementTotal,
   suggestCategory,
@@ -121,12 +121,17 @@ describe('installments and duplicates', () => {
   })
 })
 
-describe('markSubscriptions', () => {
-  it('flags charges of subscriptions tracked on the card', () => {
-    const netflix = { ...syncable, id: 's', name: 'Netflix', amount: 4490, cardId: 'card', cancelledAt: '' } as Subscription
-    const { rows } = parseNubankCsv(CSV)
-    expect(markSubscriptions(rows, [netflix], 'card').at(-1)?.kind).toBe('subscription')
-    expect(markSubscriptions(rows, [netflix], 'other').at(-1)?.kind).toBe('purchase')
+describe('markRecurring', () => {
+  const netflix = { ...syncable, id: 's', kind: 'expense', name: 'Netflix', amount: 4490, accountId: 'card', startDate: '2026-01-03', endDate: '' } as Recurring
+  const { rows } = parseNubankCsv(CSV)
+
+  it('flags charges of recurring expenses tracked on the card', () => {
+    expect(markRecurring(rows, [netflix], 'card').at(-1)?.kind).toBe('recurring')
+    expect(markRecurring(rows, [netflix], 'other').at(-1)?.kind).toBe('purchase')
+  })
+
+  it('ignores charges after it ended', () => {
+    expect(markRecurring(rows, [{ ...netflix, endDate: '2026-11-30' }], 'card').at(-1)?.kind).toBe('purchase')
   })
 })
 

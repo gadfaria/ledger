@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Account } from '@/modules/finance/types'
+import type { Recurring } from '@/modules/recurring/types'
 import type { Statement, Transaction } from '@/modules/transactions/types'
-import { buildStatement, closingDate, firstStatementMonth, splitPurchase, statementSpendMonth } from './statements'
+import { buildStatement, chargesIn, closingDate, firstStatementMonth, splitPurchase, statementSpendMonth } from './statements'
 
 const days = (dueDay: number, closingDay: number) => ({ dueDay, closingDay })
 
@@ -86,9 +87,35 @@ describe('buildStatement', () => {
     expect(s.status).toBe('closed')
   })
 
+  it('adds recurring charges on the card, unless a transaction was entered for them', () => {
+    const netflix = { id: 'netflix', kind: 'expense', amount: 4490, frequency: 'monthly', startDate: '2026-01-20', endDate: '', accountId: 'card' } as Recurring
+    expect(buildStatement(card, '2027-01', transactions, [], [netflix], '2026-12-20').itemized).toBe(16490)
+    // A price change entered for that charge replaces it
+    const entered = { ...tx(5590), id: 'n', recurring: { id: 'netflix', date: '2026-12-20' } }
+    const s = buildStatement(card, '2027-01', [...transactions, entered], [], [netflix], '2026-12-20')
+    expect(s.charges).toEqual([])
+    expect(s.itemized).toBe(17590)
+  })
+
   it('is overdue after the due date until paid', () => {
     expect(buildStatement(card, '2027-01', [], [], [], '2027-01-16').status).toBe('overdue')
     const paid = { cardId: 'card', month: '2027-01', amount: 0, paidAt: '2027-01-15', updatedAt: '1' } as Statement
     expect(buildStatement(card, '2027-01', [], [paid], [], '2027-01-16').status).toBe('paid')
+  })
+})
+
+describe('chargesIn', () => {
+  const days = { dueDay: 15, closingDay: 8 }
+  const yearly = { startDate: '2026-01-07', frequency: 'yearly', endDate: '' } as const
+
+  it('places each charge in the statement its date falls in', () => {
+    // 07/01 is before closing on the 8th: January's statement; 07/01/2027 again a year later
+    expect(chargesIn(yearly, days, '2026-01')).toEqual(['2026-01-07'])
+    expect(chargesIn(yearly, days, '2026-02')).toEqual([])
+    expect(chargesIn(yearly, days, '2027-01')).toEqual(['2027-01-07'])
+  })
+
+  it('stops at the end date', () => {
+    expect(chargesIn({ ...yearly, endDate: '2026-12-31' }, days, '2027-01')).toEqual([])
   })
 })

@@ -1,6 +1,6 @@
 import type { CategoryId } from '@/domain/categories'
 import { parseMoney, shiftMonth } from '@/lib/format'
-import type { Subscription } from '@/modules/expenses/subscription-types'
+import type { Recurring } from '@/modules/recurring/types'
 import type { CardDetails } from '@/modules/finance/types'
 import type { PurchaseInput, Transaction } from '@/modules/transactions/types'
 import { firstStatementMonth } from './statements'
@@ -16,8 +16,8 @@ import { firstStatementMonth } from './statements'
  * Older exports add a `category` column; columns are found by name, in English or Portuguese.
  */
 
-/** purchase: money out; credit: refunds and discounts (money in); payment: the previous statement being paid; subscription: already tracked in Assinaturas */
-export type ImportKind = 'purchase' | 'credit' | 'payment' | 'subscription'
+/** purchase: money out; credit: refunds and discounts (money in); payment: the previous statement being paid; recurring: already tracked in Recorrentes */
+export type ImportKind = 'purchase' | 'credit' | 'payment' | 'recurring'
 
 export interface ImportRow {
   /** 1-based line in the file, for error messages and keys */
@@ -171,19 +171,20 @@ export function learnCategories(transactions: Transaction[]): Map<string, Catego
 }
 
 /**
- * Marks charges of subscriptions already tracked on this card, so they aren't counted twice:
- * same first word of the name and an amount within 10%.
+ * Marks charges of recurring expenses already tracked on this card (they are counted on its statements),
+ * so they aren't counted twice: same first word of the name and an amount within 10%.
  */
-export function markSubscriptions(rows: ImportRow[], subscriptions: Subscription[], cardId: string): ImportRow[] {
-  const charged = subscriptions.filter((s) => s.cardId === cardId && !s.cancelledAt && !s.deleted)
+export function markRecurring(rows: ImportRow[], recurring: Recurring[], cardId: string): ImportRow[] {
+  const charged = recurring.filter((r) => r.accountId === cardId && r.kind === 'expense' && !r.deleted)
   return rows.map((row) => {
     if (row.kind !== 'purchase' || row.installment) return row
     const text = normalize(row.description)
-    const match = charged.some((s) => {
-      const word = merchantKey(s.name).split(' ')[0]
-      return word.length >= 3 && text.includes(word) && Math.abs(row.amount - s.amount) <= s.amount * 0.1
+    const match = charged.some((r) => {
+      if (row.date < r.startDate || (r.endDate && row.date > r.endDate)) return false
+      const word = merchantKey(r.name).split(' ')[0]
+      return word.length >= 3 && text.includes(word) && Math.abs(row.amount - r.amount) <= r.amount * 0.1
     })
-    return match ? { ...row, kind: 'subscription' } : row
+    return match ? { ...row, kind: 'recurring' } : row
   })
 }
 

@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { StatementView } from '@/modules/cards/statements'
-import type { Bill } from '@/modules/expenses/types'
-import type { MonthRow } from '@/modules/expenses/useBills'
 import type { Account } from '@/modules/finance/types'
+import type { Occurrence, Recurring } from '@/modules/recurring/types'
 import type { Entry } from '@/modules/transactions/month-entries'
 import { cumulativeByDay, daysInMonth, dueSoon, nextStatements } from './overview-data'
 
@@ -68,12 +67,14 @@ describe('nextStatements', () => {
 })
 
 describe('dueSoon', () => {
-  const rent = { id: 'rent', name: 'Aluguel' } as Bill
-  const row = (dueDate: string, status: MonthRow['status']): MonthRow => ({ bill: rent, month: dueDate.slice(0, 7), payment: undefined, dueDate, amount: 100, estimated: false, status })
+  const rent = { id: 'rent', kind: 'expense', name: 'Aluguel' } as Recurring
+  const salary = { id: 'salary', kind: 'income', name: 'Salário' } as Recurring
+  const occurrence = (item: Recurring, date: string, status: Occurrence['status']): Occurrence => ({ item, date, amount: 100, estimated: false, status })
 
   it('lists unpaid bills and statements due within the window, overdue included', () => {
+    const occurrences = [occurrence(rent, '2026-12-05', 'overdue'), occurrence(rent, '2026-11-05', 'done'), occurrence(salary, '2026-12-20', 'pending')]
     const due = (days: number) =>
-      dueSoon([row('2026-12-05', 'overdue'), row('2026-11-05', 'paid')], [view(card('nubank'), '2027-01', 'closed'), view(card('itau'), '2026-12', 'paid')], '2026-12-12', days).map((d) => d.name)
+      dueSoon(occurrences, [view(card('nubank'), '2027-01', 'closed'), view(card('itau'), '2026-12', 'paid')], '2026-12-12', days).map((d) => d.name)
     // 30 days from 12/12 ends on 11/01
     expect(due(30)).toEqual(['Aluguel'])
     expect(due(40)).toEqual(['Aluguel', 'Fatura nubank'])

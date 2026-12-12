@@ -1,8 +1,7 @@
 import { addDays, shiftMonth } from '@/lib/format'
 import { firstStatementMonth, type StatementView } from '@/modules/cards/statements'
-import { BILLS_HREF } from '@/modules/expenses/types'
-import type { MonthRow } from '@/modules/expenses/useBills'
 import type { Account } from '@/modules/finance/types'
+import { linkKey, RECURRING_HREF, type Occurrence } from '@/modules/recurring/types'
 import type { Entry } from '@/modules/transactions/month-entries'
 
 /** Days in a YYYY-MM month. */
@@ -39,7 +38,7 @@ export function nextStatements(cards: Account[], todayIso: string, statementOf: 
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
 }
 
-/** Something to pay: a bill or a card statement. */
+/** Something to pay: a recurring bill or a card statement. */
 export interface Due {
   key: string
   name: string
@@ -50,11 +49,19 @@ export interface Due {
 }
 
 /** Unpaid bills and statements that are overdue or due in the next `days` days, earliest first. */
-export function dueSoon(billRows: MonthRow[], statements: StatementView[], todayIso: string, days = 30): Due[] {
+export function dueSoon(occurrences: Occurrence[], statements: StatementView[], todayIso: string, days = 30): Due[] {
   const until = addDays(todayIso, days)
-  const bills: Due[] = billRows
-    .filter((row) => row.status !== 'paid')
-    .map((row) => ({ key: `${row.bill.id}-${row.month}`, name: row.bill.name, dueDate: row.dueDate, amount: row.amount, href: BILLS_HREF, estimated: row.estimated }))
+  const bills: Due[] = occurrences
+    .filter((o) => o.item.kind === 'expense' && (o.status === 'pending' || o.status === 'overdue'))
+    .map((o) => ({
+      key: linkKey(o.item.id, o.date),
+      name: o.item.name,
+      // An amount entered ahead of time may move the due date
+      dueDate: o.transaction?.date ?? o.date,
+      amount: o.amount,
+      href: RECURRING_HREF,
+      estimated: o.estimated,
+    }))
   const cards: Due[] = statements
     .filter((s) => s.status !== 'paid' && s.amount > 0)
     .map((s) => ({
