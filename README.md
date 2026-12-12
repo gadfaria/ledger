@@ -11,7 +11,7 @@ React + Vite + TypeScript, Tailwind CSS v4 + shadcn/ui, Recharts. Google Identit
 - **Finanças** (`#/finance`): accounts by institution with dated balances, net worth over time, and an Investimentos tab (CDB, LCI, LCA, Tesouro…) with maturity warnings and return on redemption.
 - **Gastos** (`#/expenses`):
   - **Resumo**: what the month costs, from bills, card purchases (installments included) and subscriptions, by category.
-  - **Cartões** (`#/expenses/cards`): credit cards (last 4 digits only), each statement, and purchases paid in full or in installments.
+  - **Cartões** (`#/expenses/cards`): credit cards (last 4 digits only), each statement, and purchases paid in full or in installments. A Nubank statement exported as CSV can be imported: categories are suggested (from earlier purchases of the same merchant, then keyword rules), "Parcela k/n" lines become installment purchases, purchases already registered and subscriptions already tracked are left out, and the file's total can become the statement amount. `samples/Nubank_2027-01-15.csv` is an example file.
   - **Assinaturas** (`#/expenses/subscriptions`): recurring charges, optionally charged to a card.
   - **Contas a pagar** (`#/expenses/list`): bills with varying amounts (rent, electricity, taxes…), monthly or less often, with payment records and boleto files.
 

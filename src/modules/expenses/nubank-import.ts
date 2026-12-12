@@ -1,0 +1,241 @@
+import { parseMoney, shiftMonth } from '@/lib/format'
+import type { Subscription } from './subscription-types'
+import { firstStatementMonth, installmentIn, type Bill, type CardPurchase, type PurchaseCategory } from './types'
+import type { PurchaseInput } from './useBills'
+
+/**
+ * Import of a Nubank credit card statement exported as CSV ("Exportar fatura"):
+ *
+ *   date,title,amount
+ *   2026-12-02,Pão de Açúcar,487.32
+ *   2026-11-20,Mercado Livre - Parcela 2/3,133.00
+ *   2026-12-05,Pagamento recebido,-2300.00
+ *
+ * Older exports add a `category` column; columns are found by name, in English or Portuguese.
+ */
+
+/** purchase: becomes a CardPurchase; credit: refunds and discounts; payment: the previous statement being paid; subscription: already tracked in Assinaturas */
+export type ImportKind = 'purchase' | 'credit' | 'payment' | 'subscription'
+
+export interface ImportRow {
+  /** 1-based line in the file, for error messages and keys */
+  line: number
+  /** YYYY-MM-DD */
+  date: string
+  /** Title without the "- Parcela 2/10" suffix */
+  description: string
+  /** This statement's charge in cents (negative for credits and payments) */
+  amount: number
+  installment?: { number: number; count: number }
+  kind: ImportKind
+}
+
+export interface ParseResult {
+  rows: ImportRow[]
+  /** Lines that could not be read, with the reason */
+  errors: string[]
+}
+
+/** Lowercase without accents. */
+export function normalize(text: string): string {
+  return text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+}
+
+/** Splits one CSV line, honoring double quotes ("a, b" stays one field; "" is a quote). */
+function splitCsvLine(line: string, separator: string): string[] {
+  const fields: string[] = []
+  let current = ''
+  let quoted = false
+  for (let i = 0; i < line.length; i += 1) {
+    const char = line[i]
+    if (quoted) {
+      if (char === '"' && line[i + 1] === '"') {
+        current += '"'
+        i += 1
+      } else if (char === '"') quoted = false
+      else current += char
+    } else if (char === '"') quoted = true
+    else if (char === separator) {
+      fields.push(current)
+      current = ''
+    } else current += char
+  }
+  fields.push(current)
+  return fields.map((f) => f.trim())
+}
+
+/** "2026-12-02" or "02/12/2026" → "2026-12-02"; null when unreadable. */
+function parseDate(value: string): string | null {
+  const iso = value.match(/^(\d{4})-(\d{2})-(\d{2})/)
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`
+  const br = value.match(/^(\d{2})\/(\d{2})\/(\d{4})$/)
+  if (br) return `${br[3]}-${br[2]}-${br[1]}`
+  return null
+}
+
+const INSTALLMENT = /\s*[-–]?\s*parcela\s+(\d+)\s*\/\s*(\d+)\s*$/i
+
+function findColumn(header: string[], names: string[]): number {
+  return header.findIndex((h) => names.includes(normalize(h)))
+}
+
+export function parseNubankCsv(text: string): ParseResult {
+  const lines = text.replace(/^﻿/, '').split(/\r?\n/)
+  const headerIndex = lines.findIndex((l) => l.trim() !== '')
+  if (headerIndex < 0) return { rows: [], errors: ['O arquivo está vazio.'] }
+
+  const separator = lines[headerIndex].includes(';') && !lines[headerIndex].includes(',') ? ';' : ','
+  const header = splitCsvLine(lines[headerIndex], separator)
+  const dateCol = findColumn(header, ['date', 'data'])
+  const titleCol = findColumn(header, ['title', 'titulo', 'descricao', 'description'])
+  const amountCol = findColumn(header, ['amount', 'valor'])
+  if (dateCol < 0 || titleCol < 0 || amountCol < 0) {
+    return { rows: [], errors: ['Não parece uma fatura do Nubank: faltam as colunas date, title e amount.'] }
+  }
+
+  const rows: ImportRow[] = []
+  const errors: string[] = []
+  for (let i = headerIndex + 1; i < lines.length; i += 1) {
+    if (lines[i].trim() === '') continue
+    const fields = splitCsvLine(lines[i], separator)
+    const line = i + 1
+    const date = parseDate(fields[dateCol] ?? '')
+    const amount = parseMoney(fields[amountCol] ?? '')
+    const title = fields[titleCol] ?? ''
+    if (!date || amount === null || !title) {
+      errors.push(`Linha ${line}: não foi possível ler "${lines[i]}".`)
+      continue
+    }
+    const match = title.match(INSTALLMENT)
+    const installment = match ? { number: Number(match[1]), count: Number(match[2]) } : undefined
+    const description = (match ? title.slice(0, match.index) : title).trim() || title
+    const kind: ImportKind = /pagamento recebido/i.test(title) ? 'payment' : amount < 0 ? 'credit' : 'purchase'
+    rows.push({ line, date, description, amount, installment: installment && installment.count > 1 ? installment : undefined, kind })
+  }
+  return { rows, errors }
+}
+
+/** "Uber *Uber *Trip" → "uber uber"; the first words, enough to recognize a merchant. */
+export function merchantKey(description: string): string {
+  return normalize(description)
+    .replace(/[^a-z0-9]+/g, ' ')
+    .split(' ')
+    .filter((word) => word.length > 1 && !/^\d+$/.test(word))
+    .slice(0, 2)
+    .join(' ')
+}
+
+/** Checked in order: "mercado livre" must win over "mercado". */
+const RULES: [RegExp, PurchaseCategory][] = [
+  [/mercado ?livre|mercadolivre|amazon|aliexpress|shopee|shein|magalu|magazine luiza|americanas|casas bahia/, 'shopping'],
+  [/ifood|rappi|restaurante|lanchonete|padaria|burger|mc ?donald|pizza|sushi|starbucks|cafe|outback|madero|subway|ze delivery|habib/, 'food'],
+  [/supermerc|mercado|carrefour|pao de acucar|assai|atacad|hortifruti|sams club|st marche|oba /, 'groceries'],
+  [/posto|shell|ipiranga|petrobras|combust|estacion|sem parar|conectcar|veloe|auto ?pecas|lava ?jato|detran/, 'car'],
+  [/uber|99 ?app|99pop|cabify|metro|bilhete unico|sptrans|onibus|buser/, 'transport'],
+  [/petz|cobasi|pet ?shop|petlove|veterin/, 'pet'],
+  [/drogasil|droga ?raia|drogaria|farmacia|pague menos|panvel|hospital|clinica|laborat|fleury|dentist|unimed/, 'health'],
+  [/udemy|alura|coursera|escola|faculdade|curso|livraria/, 'education'],
+  [/latam|gol linhas|voegol|azul linhas|voeazul|airbnb|booking|hotel|decolar|cvc|smiles|123milhas/, 'travel'],
+  [/cinema|cinemark|ingresso|steam|playstation|xbox|nintendo|teatro|show/, 'leisure'],
+  [/renner|riachuelo|c ?& ?a|zara|hering|centauro|netshoes|nike|adidas/, 'clothing'],
+  [/boticario|natura|sephora|salao|barbearia|beleza/, 'beauty'],
+  [/leroy|telhanorte|tok ?stok|etna|camicado|ikea|casa ?show/, 'home'],
+  [/iof|anuidade|tarifa|juros|encargo/, 'services'],
+]
+
+/**
+ * A category for an imported purchase: the one used last time for the same merchant,
+ * otherwise a keyword rule, otherwise Outros.
+ */
+export function suggestCategory(description: string, learned: Map<string, PurchaseCategory>): PurchaseCategory {
+  const known = learned.get(merchantKey(description))
+  if (known) return known
+  const text = normalize(description)
+  return RULES.find(([pattern]) => pattern.test(text))?.[1] ?? 'other'
+}
+
+/** Merchant → category from purchases already registered, newest last so it wins. */
+export function learnCategories(purchases: CardPurchase[]): Map<string, PurchaseCategory> {
+  const learned = new Map<string, PurchaseCategory>()
+  const sorted = [...purchases].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
+  for (const purchase of sorted) {
+    if (purchase.category && purchase.category !== 'other') learned.set(merchantKey(purchase.description), purchase.category)
+  }
+  return learned
+}
+
+/**
+ * Marks charges of subscriptions already tracked on this card, so they aren't counted twice:
+ * same first word of the name and an amount within 10%.
+ */
+export function markSubscriptions(rows: ImportRow[], subscriptions: Subscription[], cardId: string): ImportRow[] {
+  const charged = subscriptions.filter((s) => s.cardId === cardId && !s.cancelledAt && !s.deleted)
+  return rows.map((row) => {
+    if (row.kind !== 'purchase' || row.installment) return row
+    const text = normalize(row.description)
+    const match = charged.some((s) => {
+      const word = merchantKey(s.name).split(' ')[0]
+      return word.length >= 3 && text.includes(word) && Math.abs(row.amount - s.amount) <= s.amount * 0.1
+    })
+    return match ? { ...row, kind: 'subscription' } : row
+  })
+}
+
+/** The statement the file belongs to: from a date in the file name (Nubank_2027-01-15.csv), else the newest one-off purchase. */
+export function guessStatementMonth(fileName: string, rows: ImportRow[], card: Pick<Bill, 'dueDay' | 'card'>): string | null {
+  const fromName = fileName.match(/(\d{4})-(\d{2})-\d{2}/)
+  if (fromName) return `${fromName[1]}-${fromName[2]}`
+  const latest = rows
+    .filter((r) => r.kind === 'purchase' && !r.installment)
+    .map((r) => r.date)
+    .sort()
+    .at(-1)
+  return latest ? firstStatementMonth(card, latest) : null
+}
+
+/** The purchase a row becomes: installments are rebuilt from "Parcela k/n" so later statements recognize them. */
+export function toPurchase(row: ImportRow, cardId: string, statementMonth: string, category: PurchaseCategory): PurchaseInput {
+  const count = row.installment?.count ?? 1
+  const number = row.installment?.number ?? 1
+  return {
+    cardId,
+    description: row.description,
+    category,
+    amount: row.amount * count,
+    date: row.date,
+    installments: count,
+    firstMonth: shiftMonth(statementMonth, -(number - 1)),
+  }
+}
+
+/**
+ * Rows already registered on the card, keyed by line. A row matches a purchase with the same
+ * installments, the same share in this statement (to the cent) and the same date or merchant.
+ * Each purchase matches one row at most, so two equal coffees on the same day stay two.
+ */
+export function findDuplicates(rows: ImportRow[], existing: CardPurchase[], cardId: string, statementMonth: string): Set<number> {
+  const candidates = existing.filter((p) => p.cardId === cardId && !p.deleted)
+  const used = new Set<string>()
+  const duplicates = new Set<number>()
+  for (const row of rows) {
+    if (row.kind !== 'purchase') continue
+    const count = row.installment?.count ?? 1
+    const match = candidates.find((p) => {
+      if (used.has(p.id) || p.installments !== count) return false
+      const share = installmentIn(p, statementMonth)
+      if (!share || Math.abs(share.amount - row.amount) > 1) return false
+      if (row.installment && share.number !== row.installment.number) return false
+      return p.date === row.date || merchantKey(p.description) === merchantKey(row.description)
+    })
+    if (match) {
+      used.add(match.id)
+      duplicates.add(row.line)
+    }
+  }
+  return duplicates
+}
+
+/** What the statement adds up to: everything except the payment of the previous one. */
+export function statementTotal(rows: ImportRow[]): number {
+  return rows.filter((r) => r.kind !== 'payment').reduce((sum, r) => sum + r.amount, 0)
+}

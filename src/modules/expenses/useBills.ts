@@ -214,5 +214,34 @@ export function useBills() {
     [save],
   )
 
-  return { loading, bills: live.bills, purchases: live.purchases, monthRows, history, saveBill, endBill, deleteBill, savePayment, undoPayment, savePurchase, deletePurchase }
+  /**
+   * Saves the purchases of an imported statement in one write. With `amount`, also sets the
+   * statement's real amount, keeping whether it was paid, its notes and its files.
+   */
+  const importStatement = useCallback(
+    (card: Bill, month: string, inputs: PurchaseInput[], amount: number | null) => {
+      const existing = paymentFor(card.id, month)
+      const payments: BillPayment[] =
+        amount === null
+          ? []
+          : [
+              existing
+                ? touch(existing, { amount })
+                : {
+                    ...newSyncable(),
+                    billId: card.id,
+                    month,
+                    amount,
+                    dueDate: dayOfMonth(month, card.dueDay),
+                    paidAt: '',
+                    notes: '',
+                    attachments: [],
+                  },
+            ]
+      return save({ purchases: inputs.map((input) => ({ ...newSyncable(), ...input })), payments })
+    },
+    [save, paymentFor],
+  )
+
+  return { loading, bills: live.bills, purchases: live.purchases, monthRows, history, saveBill, endBill, deleteBill, savePayment, undoPayment, savePurchase, deletePurchase, importStatement }
 }

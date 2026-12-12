@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, EllipsisVerticalIcon, PaperclipIcon, PlusIcon } from 'lucide-react'
+import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, EllipsisVerticalIcon, FileUpIcon, PaperclipIcon, PlusIcon } from 'lucide-react'
+import { toast } from 'sonner'
 import { PageBody } from '@/components/app-layout'
 import { SiteHeader } from '@/components/site-header'
 import {
@@ -30,6 +31,7 @@ import { BillHistoryDialog } from './BillHistoryDialog'
 import { CardExpenses } from './CardExpenses'
 import { CardFormDialog } from './CardFormDialog'
 import { CardsView } from './CardsView'
+import { ImportStatementDialog } from './ImportStatementDialog'
 import { MonthSummary } from './MonthSummary'
 import { PaymentDialog } from './PaymentDialog'
 import { PurchaseFormDialog } from './PurchaseFormDialog'
@@ -68,6 +70,7 @@ export function BillsScreen({ nav, view = 'bills' }: { nav?: React.ReactNode; vi
   const [purchaseDialog, setPurchaseDialog] = useState<{ card: Bill; purchase?: CardPurchase } | null>(null)
   const [deletingPurchase, setDeletingPurchase] = useState<CardPurchase | null>(null)
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null)
+  const [importDialog, setImportDialog] = useState<{ cardId?: string } | null>(null)
 
   // The statement each card is taking purchases in today; cards close on different days
   const openMonths = new Map(bills.bills.filter(isCard).map((card) => [card.id, firstStatementMonth(card, today())]))
@@ -96,6 +99,10 @@ export function BillsScreen({ nav, view = 'bills' }: { nav?: React.ReactNode; vi
     <>
       {selectedCard ? (
         <SiteHeader title={[{ label: 'Gastos', href: '#/expenses' }, { label: 'Cartões' }, { label: selectedCard.bill.name }]}>
+          <Button size="sm" variant="outline" onClick={() => setImportDialog({ cardId: selectedCard.bill.id })} aria-label="Importar fatura">
+            <FileUpIcon />
+            <span className="hidden sm:inline">Importar</span>
+          </Button>
           <Button size="sm" onClick={() => setPurchaseDialog({ card: selectedCard.bill })}>
             <PlusIcon />
             <span className="hidden sm:inline">Nova compra</span>
@@ -104,6 +111,12 @@ export function BillsScreen({ nav, view = 'bills' }: { nav?: React.ReactNode; vi
         </SiteHeader>
       ) : view === 'cards' ? (
         <SiteHeader title={[{ label: 'Gastos', href: '#/expenses' }, { label: 'Cartões' }]}>
+          {bills.bills.some(isCard) && (
+            <Button size="sm" variant="outline" onClick={() => setImportDialog({})} disabled={bills.loading} aria-label="Importar fatura">
+              <FileUpIcon />
+              <span className="hidden sm:inline">Importar fatura</span>
+            </Button>
+          )}
           <Button size="sm" onClick={() => setCardDialog({})} disabled={bills.loading}>
             <PlusIcon />
             <span className="hidden sm:inline">Novo cartão</span>
@@ -159,6 +172,7 @@ export function BillsScreen({ nav, view = 'bills' }: { nav?: React.ReactNode; vi
             onHistory={(row) => setHistoryBill(row.bill)}
             onEdit={(row) => editBill(row.bill)}
             onAddPurchase={(row) => setPurchaseDialog({ card: row.bill })}
+            onImport={(row) => setImportDialog({ cardId: row.bill.id })}
             onSelect={(row) => setSelectedCardId(row.bill.id)}
           />
         ) : view === 'summary' ? (
@@ -211,6 +225,28 @@ export function BillsScreen({ nav, view = 'bills' }: { nav?: React.ReactNode; vi
         purchase={purchaseDialog?.purchase}
         onSubmit={(input) => bills.savePurchase(input, purchaseDialog?.purchase)}
         onDelete={setDeletingPurchase}
+      />
+      <ImportStatementDialog
+        open={importDialog !== null}
+        onOpenChange={(open) => !open && setImportDialog(null)}
+        cards={bills.bills.filter(isCard)}
+        cardId={importDialog?.cardId}
+        purchases={bills.purchases}
+        subscriptions={subs.all}
+        onImport={async (card, statementMonth, inputs, amount) => {
+          const ok = await bills.importStatement(card, statementMonth, inputs, amount)
+          if (ok) {
+            toast.success(
+              inputs.length
+                ? `${inputs.length} ${inputs.length === 1 ? 'compra importada' : 'compras importadas'}`
+                : 'Fatura atualizada',
+              { description: `${card.name} · fatura de ${formatMonth(statementMonth, true)}` },
+            )
+            setSelectedCardId(card.id)
+            setPickedMonth(statementMonth)
+          }
+          return ok
+        }}
       />
       <PaymentDialog
         row={paymentRow?.row ?? null}

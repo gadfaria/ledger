@@ -30,6 +30,7 @@ interface CardsViewProps {
   onHistory: (row: MonthRow) => void
   onEdit: (row: MonthRow) => void
   onAddPurchase: (row: MonthRow) => void
+  onImport: (row: MonthRow) => void
   /** Opens the card's expenses */
   onSelect: (row: MonthRow) => void
 }
@@ -98,6 +99,7 @@ function CardTile({
   onHistory,
   onEdit,
   onAddPurchase,
+  onImport,
   onSelect,
 }: Omit<CardsViewProps, 'loading' | 'rows' | 'subscriptions' | 'unpaid' | 'onAdd'> & { row: MonthRow; subscriptions: SubscriptionRow[]; unpaid?: MonthRow }) {
   const { bill, status } = row
@@ -136,6 +138,7 @@ function CardTile({
             <DropdownMenuContent align="end" className="w-48">
               <DropdownMenuItem onSelect={() => onSelect(row)}>Ver gastos</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => onAddPurchase(row)}>Adicionar compra</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => onImport(row)}>Importar fatura (CSV)</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => onEnter(row)}>{row.estimated ? 'Lançar fatura' : 'Editar fatura'}</DropdownMenuItem>
               {status === 'paid' && <DropdownMenuItem onSelect={() => onUndo(row)}>Desfazer pagamento</DropdownMenuItem>}
               <DropdownMenuItem onSelect={() => onHistory(row)}>Ver histórico</DropdownMenuItem>
