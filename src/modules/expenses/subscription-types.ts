@@ -1,22 +1,6 @@
+import type { CategoryId } from '@/domain/categories'
 import type { Syncable } from '@/domain/types'
 import { addMonths, today } from '@/lib/format'
-
-export const CATEGORIES = {
-  streaming: 'Streaming',
-  software: 'Apps e software',
-  telecom: 'Internet e celular',
-  insurance: 'Seguros',
-  health: 'Saúde e academia',
-  education: 'Educação',
-  other: 'Outros',
-} as const
-
-export type Category = keyof typeof CATEGORIES
-
-/** Label for a stored category; categories since removed (e.g. utilities, now bills) show as "Outros". */
-export function categoryLabel(category: string): string {
-  return CATEGORIES[category as Category] ?? CATEGORIES.other
-}
 
 /** Billing cycles and how many months each one spans. */
 export const CYCLES = {
@@ -30,15 +14,15 @@ export type Cycle = keyof typeof CYCLES
 
 export interface Subscription extends Syncable {
   name: string
-  category: Category
+  category: CategoryId
   /** Charged every cycle, in cents */
   amount: number
   cycle: Cycle
   /** First charge, YYYY-MM-DD. Later charges repeat every cycle from this date. */
   startDate: string
-  /** e.g. "Nubank crédito"; the card's name when charged to one of the cards in Gastos › Cartões */
+  /** e.g. "Débito automático"; the card's name when charged to one of the cards in Cartões */
   paymentMethod: string
-  /** The card (a creditCard bill id) it is charged to, if any */
+  /** The card (a creditCard account id) it is charged to, if any */
   cardId?: string
   /** Where to manage or cancel it */
   url: string

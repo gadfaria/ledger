@@ -13,8 +13,10 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
+import { CategorySelect } from '@/components/category-select'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import type { CategoryId } from '@/domain/categories'
 import { currentMonth, dayOfMonth, formatDate, formatMonth, formatMoney, shiftMonth } from '@/lib/format'
 import {
   findDuplicates,
@@ -27,20 +29,20 @@ import {
   toPurchase,
   type ImportRow,
 } from './nubank-import'
-import type { Subscription } from './subscription-types'
-import { cardLabel, PURCHASE_CATEGORIES, type Bill, type CardPurchase, type PurchaseCategory } from './types'
-import type { PurchaseInput } from './useBills'
+import type { Subscription } from '@/modules/expenses/subscription-types'
+import { cardLabel, type Account } from '@/modules/finance/types'
+import type { PurchaseInput, Transaction } from '@/modules/transactions/types'
 
 interface ImportStatementDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  cards: Bill[]
+  cards: Account[]
   /** The card to start with; the first one otherwise */
   cardId?: string
-  purchases: CardPurchase[]
+  transactions: Transaction[]
   subscriptions: Subscription[]
   /** `amount` is the statement's real amount, or null to leave it as it is */
-  onImport: (card: Bill, month: string, inputs: PurchaseInput[], amount: number | null) => Promise<boolean>
+  onImport: (card: Account, month: string, inputs: PurchaseInput[], amount: number | null) => Promise<boolean>
 }
 
 export function ImportStatementDialog(props: ImportStatementDialogProps) {
@@ -59,31 +61,34 @@ interface LoadedFile {
 
 const KIND_LABELS = {
   payment: 'Pagamento da fatura anterior',
-  credit: 'Crédito ou estorno',
+  credit: 'Crédito ou estorno: entra como devolução',
   subscription: 'Já está em Assinaturas',
 } as const
 
-function ImportForm({ cards, cardId, purchases, subscriptions, onImport, onOpenChange }: ImportStatementDialogProps) {
+function ImportForm({ cards, cardId, transactions, subscriptions, onImport, onOpenChange }: ImportStatementDialogProps) {
   const [selectedCardId, setSelectedCardId] = useState(cardId ?? cards[0]?.id ?? '')
   const [file, setFile] = useState<LoadedFile | null>(null)
   const [pickedMonth, setPickedMonth] = useState<string | null>(null)
   /** Only rows the person toggled; the rest follow their default */
   const [toggled, setToggled] = useState<Map<number, boolean>>(new Map())
-  const [categories, setCategories] = useState<Map<number, PurchaseCategory>>(new Map())
+  const [categories, setCategories] = useState<Map<number, CategoryId>>(new Map())
   const [setAmount, setSetAmount] = useState(true)
   const [pending, setPending] = useState(false)
   const input = useRef<HTMLInputElement>(null)
 
   const card = cards.find((c) => c.id === selectedCardId)
-  const learned = useMemo(() => learnCategories(purchases), [purchases])
-  const rows = useMemo(() => (file && card ? markSubscriptions(file.rows, subscriptions, card.id) : []), [file, card, subscriptions])
-  const month = pickedMonth ?? (file && card ? guessStatementMonth(file.name, file.rows, card) : null) ?? currentMonth()
-  const duplicates = useMemo(() => (card ? findDuplicates(rows, purchases, card.id, month) : new Set<number>()), [rows, purchases, card, month])
+  const days = card?.card ?? { dueDay: 1, closingDay: 0 }
+  const learned = useMemo(() => learnCategories(transactions), [transactions])
+  // A statement has a few dozen rows: cheap enough to work out on every render
+  const rows = file && card ? markSubscriptions(file.rows, subscriptions, card.id) : []
+  const month = pickedMonth ?? (file && card ? guessStatementMonth(file.name, file.rows, days) : null) ?? currentMonth()
+  const duplicates = card ? findDuplicates(rows, transactions, card.id, month) : new Set<number>()
 
-  const importable = (row: ImportRow) => row.kind === 'purchase' || row.kind === 'subscription'
-  const included = (row: ImportRow) =>
-    importable(row) && (toggled.get(row.line) ?? (row.kind === 'purchase' && !duplicates.has(row.line)))
-  const categoryOf = (row: ImportRow) => categories.get(row.line) ?? suggestCategory(row.description, learned)
+  const importable = (row: ImportRow) => row.kind !== 'payment'
+  const isNew = (row: ImportRow) => (row.kind === 'purchase' || row.kind === 'credit') && !duplicates.has(row.line)
+  const included = (row: ImportRow) => importable(row) && (toggled.get(row.line) ?? isNew(row))
+  const categoryOf = (row: ImportRow): CategoryId =>
+    categories.get(row.line) ?? (row.kind === 'credit' ? 'refund' : suggestCategory(row.description, learned))
   const chosen = rows.filter(included)
   const total = statementTotal(rows)
 
@@ -106,8 +111,8 @@ function ImportForm({ cards, cardId, purchases, subscriptions, onImport, onOpenC
 
   const months = [...new Set([month, ...[-2, -1, 0, 1, 2].map((n) => shiftMonth(month, n))])].sort()
   const counts = {
-    new: rows.filter((r) => r.kind === 'purchase' && !duplicates.has(r.line)).length,
-    duplicate: rows.filter((r) => r.kind === 'purchase' && duplicates.has(r.line)).length,
+    new: rows.filter(isNew).length,
+    duplicate: rows.filter((r) => (r.kind === 'purchase' || r.kind === 'credit') && duplicates.has(r.line)).length,
     subscription: rows.filter((r) => r.kind === 'subscription').length,
   }
 
@@ -131,7 +136,7 @@ function ImportForm({ cards, cardId, purchases, subscriptions, onImport, onOpenC
               <SelectContent>
                 {cards.map((c) => (
                   <SelectItem key={c.id} value={c.id}>
-                    {cardLabel(c) || c.name}
+                    {c.name || cardLabel(c)}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -176,14 +181,14 @@ function ImportForm({ cards, cardId, purchases, subscriptions, onImport, onOpenC
                 <SelectContent>
                   {months.map((m) => (
                     <SelectItem key={m} value={m}>
-                      {formatMonth(m, true)} · vence {formatDate(dayOfMonth(m, card.dueDay), { day: '2-digit', month: '2-digit' })}
+                      {formatMonth(m, true)} · vence {formatDate(dayOfMonth(m, days.dueDay), { day: '2-digit', month: '2-digit' })}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </Field>
             <p className="pb-2 text-sm text-muted-foreground">
-              {counts.new} {counts.new === 1 ? 'compra nova' : 'compras novas'}
+              {counts.new} {counts.new === 1 ? 'lançamento novo' : 'lançamentos novos'}
               {counts.duplicate > 0 && ` · ${counts.duplicate} já ${counts.duplicate === 1 ? 'registrada' : 'registradas'}`}
               {counts.subscription > 0 && ` · ${counts.subscription} ${counts.subscription === 1 ? 'assinatura' : 'assinaturas'}`}
             </p>
@@ -202,7 +207,7 @@ function ImportForm({ cards, cardId, purchases, subscriptions, onImport, onOpenC
               </TableHeader>
               <TableBody>
                 {rows.map((row) => {
-                  const note = row.kind !== 'purchase' ? KIND_LABELS[row.kind] : duplicates.has(row.line) ? 'Já registrada' : null
+                  const note = duplicates.has(row.line) ? 'Já registrado' : row.kind !== 'purchase' ? KIND_LABELS[row.kind] : null
                   const on = included(row)
                   return (
                     <TableRow key={row.line} className={on ? undefined : 'text-muted-foreground'}>
@@ -231,22 +236,14 @@ function ImportForm({ cards, cardId, purchases, subscriptions, onImport, onOpenC
                       </TableCell>
                       <TableCell>
                         {importable(row) && (
-                          <Select
+                          <CategorySelect
+                            kind={row.kind === 'credit' ? 'income' : 'expense'}
                             value={categoryOf(row)}
-                            onValueChange={(v) => setCategories((m) => new Map(m).set(row.line, v as PurchaseCategory))}
+                            onChange={(v) => setCategories((m) => new Map(m).set(row.line, v))}
                             disabled={!on}
-                          >
-                            <SelectTrigger size="sm" className="w-full" aria-label={`Categoria de ${row.description}`}>
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {Object.entries(PURCHASE_CATEGORIES).map(([value, label]) => (
-                                <SelectItem key={value} value={value}>
-                                  {label}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
+                            size="sm"
+                            aria-label={`Categoria de ${row.description}`}
+                          />
                         )}
                       </TableCell>
                       <TableCell className="pr-4 text-right tabular-nums">{formatMoney(row.amount)}</TableCell>
@@ -281,7 +278,7 @@ function ImportForm({ cards, cardId, purchases, subscriptions, onImport, onOpenC
           {pending
             ? 'Importando…'
             : chosen.length
-              ? `Importar ${chosen.length} ${chosen.length === 1 ? 'compra' : 'compras'}`
+              ? `Importar ${chosen.length} ${chosen.length === 1 ? 'lançamento' : 'lançamentos'}`
               : 'Atualizar fatura'}
         </Button>
       </DialogFooter>

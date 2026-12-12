@@ -1,16 +1,18 @@
 import type { ComponentType } from 'react'
-import { CreditCardIcon, ListIcon, RepeatIcon, type LucideIcon } from 'lucide-react'
+import { RepeatIcon, type LucideIcon } from 'lucide-react'
+import { cards } from './cards'
 import { expenses } from './expenses'
 import { finance } from './finance'
 import { overview } from './overview'
+import { transactions } from './transactions'
 
 export interface ModuleScreenProps {
-  /** Route segments after the module id: #/expenses/cards → ['cards'] */
+  /** Route segments after the module id: #/cards/<id> → ['<id>'] */
   path: string[]
 }
 
 export interface AppModule {
-  /** URL slug (#/<id>) and collection file name (data/<id>.json). */
+  /** URL slug (#/<id>), and the collection file name (data/<id>.json) when it keeps one. */
   id: string
   name: string
   icon: LucideIcon
@@ -18,10 +20,10 @@ export interface AppModule {
 }
 
 /**
- * Every area of the app, in top-bar order; the first one is the landing page.
+ * Every area of the app; the first one is the landing page (`NAV` sets the top-bar order).
  * To add one, create src/modules/<id>/ and register it here.
  */
-export const MODULES: AppModule[] = [overview, finance, expenses]
+export const MODULES: AppModule[] = [overview, transactions, cards, expenses, finance]
 
 /** A page inside a module, shown in search and named in backups when it keeps its own collection file. */
 export interface SubPage {
@@ -32,14 +34,11 @@ export interface SubPage {
   collection?: string
 }
 
-export const SUB_PAGES: SubPage[] = [
-  { name: 'Cartões', href: '#/expenses/cards', icon: CreditCardIcon },
-  { name: 'Assinaturas', href: '#/expenses/subscriptions', icon: RepeatIcon, collection: 'subscriptions' },
-  { name: 'Contas a pagar', href: '#/expenses/list', icon: ListIcon },
-]
+export const SUB_PAGES: SubPage[] = [{ name: 'Assinaturas', href: '#/expenses/subscriptions', icon: RepeatIcon, collection: 'subscriptions' }]
 
-/** The top bar's entries, in order: every module, then the pages inside Gastos. */
+/** The top bar's entries, in order: every module, with Assinaturas after Contas a pagar and Patrimônio last. */
 export const NAV: { label: string; href: string }[] = [
-  ...MODULES.map((m) => ({ label: m.name, href: `#/${m.id}` })),
+  ...MODULES.filter((m) => m !== finance).map((m) => ({ label: m.name, href: `#/${m.id}` })),
   ...SUB_PAGES.map((p) => ({ label: p.name, href: p.href })),
+  { label: finance.name, href: `#/${finance.id}` },
 ]

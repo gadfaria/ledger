@@ -8,12 +8,16 @@ React + Vite + TypeScript, Tailwind CSS v4 + shadcn/ui, Recharts. Google Identit
 
 ## Modules
 
-- **Finanças** (`#/finance`): accounts by institution with dated balances, net worth over time, and an Investimentos tab (CDB, LCI, LCA, Tesouro…) with maturity warnings and return on redemption.
-- **Gastos** (`#/expenses`):
-  - **Resumo**: what the month costs, from bills, card purchases (installments included) and subscriptions, by category.
-  - **Cartões** (`#/expenses/cards`): credit cards (last 4 digits only), each statement, and purchases paid in full or in installments. A Nubank statement exported as CSV can be imported: categories are suggested (from earlier purchases of the same merchant, then keyword rules), "Parcela k/n" lines become installment purchases, purchases already registered and subscriptions already tracked are left out, and the file's total can become the statement amount. `samples/Nubank_2027-01-15.csv` is an example file.
-  - **Assinaturas** (`#/expenses/subscriptions`): recurring charges, optionally charged to a card.
-  - **Contas a pagar** (`#/expenses/list`): bills with varying amounts (rent, electricity, taxes…), monthly or less often, with payment records and boleto files.
+In top-bar order:
+
+- **Visão geral** (`#/overview`): net worth, spending this month against last month, the next card statements and what is due in the next 30 days.
+- **Lançamentos** (`#/transactions`): everything that came in or went out in a month, in one list by day: transactions, bills, subscription charges and the part of card statements with no transactions. Filters by account and category, and totals by category.
+- **Cartões** (`#/cards`, one card at `#/cards/<id>`): credit cards (last 4 digits only) and their statements, built from the card's transactions. A statement can be paid, given the total the bank charged (anything beyond its transactions shows as "não detalhado") and carry files. A Nubank statement exported as CSV can be imported: categories are suggested (from earlier purchases of the same merchant, then keyword rules), "Parcela k/n" lines become installment purchases, credits become refunds, purchases already registered and subscriptions already tracked are left out, and the file's total can become the statement amount. `samples/Nubank_2027-01-15.csv` is an example file.
+- **Contas a pagar** (`#/expenses`): bills with varying amounts (rent, electricity, taxes…), monthly or less often, with payment records and boleto files.
+- **Assinaturas** (`#/expenses/subscriptions`): recurring charges, optionally charged to a card.
+- **Patrimônio** (`#/finance`): accounts by institution with dated balances, net worth over time, and an Investimentos tab (CDB, LCI, LCA, Tesouro…) with maturity warnings and return on redemption.
+
+A credit card is an account (type `creditCard`, kept with the others in `finance.json`). Every purchase, Pix, refund or salary is a transaction; a purchase in installments is one transaction per installment, each in its own statement and sharing a `groupId`. Categories are one list for all of them (`src/domain/categories.ts`).
 
 UI text is in Brazilian Portuguese; code, file names, routes and stored values are in English. Money is stored in cents.
 
@@ -22,11 +26,12 @@ UI text is in Brazilian Portuguese; code, file names, routes and stored values a
 ```
 db-ledger/
   data/
-    finance.json
-    expenses.json        ← bills, payments, card purchases
+    finance.json         ← accounts (cards included), balances, investments
+    transactions.json    ← transactions and card statement records
+    expenses.json        ← bills and their payments
     subscriptions.json
   attachments/
-backup-db-ledger/<date time>/   ← backups made from the sidebar
+backup-db-ledger/<date time>/   ← backups made from the user menu
 ```
 
 Every write is read → merge → write: each item has an `id`, `updatedAt` and `deleted` flag, and the newest `updatedAt` wins.

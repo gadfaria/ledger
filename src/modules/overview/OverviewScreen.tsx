@@ -7,15 +7,18 @@ import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart'
 import { Skeleton } from '@/components/ui/skeleton'
+import { categoryLabel } from '@/domain/categories'
 import { daysAgo, daysUntil, formatDate, formatMoney, formatMonth, shiftMonth, today } from '@/lib/format'
 import { useValuesHidden } from '@/lib/privacy'
 import { cn } from '@/lib/utils'
-import { monthEntries } from '../expenses/month-entries'
-import { billHref, cardLabel, PURCHASE_CATEGORIES } from '../expenses/types'
-import { useBills, type MonthRow } from '../expenses/useBills'
-import { useSubscriptions } from '../expenses/useSubscriptions'
-import { useFinance, valueAt } from '../finance/useFinance'
-import { cumulativeByDay, openStatements, upcoming } from './overview-data'
+import { buildStatement, type StatementView } from '@/modules/cards/statements'
+import { useBills } from '@/modules/expenses/useBills'
+import { useSubscriptions } from '@/modules/expenses/useSubscriptions'
+import { cardLabel, type Account } from '@/modules/finance/types'
+import { useFinance, valueAt } from '@/modules/finance/useFinance'
+import { accountName, monthEntries, statementsAround } from '@/modules/transactions/month-entries'
+import { useTransactions } from '@/modules/transactions/useTransactions'
+import { cumulativeByDay, dueSoon as dueWithin, nextStatements, type Due } from './overview-data'
 
 /** Category colors for the statement breakdown; the last one is "the rest". */
 const SLICE_COLORS = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5)']
@@ -31,23 +34,35 @@ export function OverviewScreen() {
   // Re-render every amount when values are hidden or shown
   useValuesHidden()
   const finance = useFinance()
+  const tx = useTransactions()
   const bills = useBills()
+  // useBills returns a new object each render; its functions are the stable part
+  const { monthRows } = bills
   const subs = useSubscriptions()
-  const loading = finance.loading || bills.loading || subs.loading
+  const loading = finance.loading || tx.loading || bills.loading || subs.loading
 
   const now = today()
   const month = now.slice(0, 7)
   const day = Number(now.slice(8, 10))
   const lastMonth = shiftMonth(month, -1)
 
-  const { monthRows: rowsWith } = bills
-  // Statements include the subscriptions charged to each card
-  const monthRows = useCallback((m: string) => rowsWith(m, subs.all), [rowsWith, subs.all])
+  const accounts = useMemo(() => [...finance.cards, ...finance.accounts], [finance.cards, finance.accounts])
+  const statementOf = useCallback(
+    (card: Account, m: string) => buildStatement(card, m, tx.transactions, tx.statements, subs.all, now),
+    [tx.transactions, tx.statements, subs.all, now],
+  )
 
   const spending = useMemo(() => {
-    const entriesNow = monthEntries(monthRows, bills.bills, bills.purchases, subs.all, month)
-    const curNow = cumulativeByDay(entriesNow, month)
-    const curPrev = cumulativeByDay(monthEntries(monthRows, bills.bills, bills.purchases, subs.all, lastMonth), lastMonth)
+    const entriesOf = (m: string) =>
+      monthEntries(m, {
+        transactions: tx.transactions,
+        accounts,
+        billRows: monthRows(m),
+        subscriptions: subs.all,
+        statements: statementsAround(finance.cards, m, tx.transactions, tx.statements, subs.all, now),
+      })
+    const curNow = cumulativeByDay(entriesOf(month), month)
+    const curPrev = cumulativeByDay(entriesOf(lastMonth), lastMonth)
     const length = Math.max(curNow.length, curPrev.length)
     const points = Array.from({ length }, (_, i) => ({
       day: i + 1,
@@ -56,17 +71,21 @@ export function OverviewScreen() {
     }))
     const soFar = curNow[day - 1] ?? 0
     const prevSoFar = curPrev[Math.min(day, curPrev.length) - 1] ?? 0
-    const monthTotal = entriesNow.reduce((s, e) => s + e.amount, 0)
-    return { points, soFar, prevSoFar, monthTotal }
-  }, [monthRows, bills.bills, bills.purchases, subs.all, month, lastMonth, day])
+    return { points, soFar, prevSoFar, monthTotal: curNow.at(-1) ?? 0 }
+  }, [tx.transactions, tx.statements, accounts, monthRows, subs.all, finance.cards, now, month, lastMonth, day])
 
-  const statements = useMemo(() => openStatements(monthRows, month), [monthRows, month])
-  const dueSoon = useMemo(() => upcoming(monthRows, now), [monthRows, now])
+  const statements = useMemo(() => nextStatements(finance.cards, now, statementOf), [finance.cards, now, statementOf])
+  const dueSoon = useMemo(
+    () => dueWithin([lastMonth, month, shiftMonth(month, 1)].flatMap((m) => monthRows(m)), statements, now),
+    [monthRows, statements, lastMonth, month, now],
+  )
+  const recent = tx.transactions.filter((t) => t.date <= now).slice(0, 7)
+  const names = new Map(accounts.map((a) => [a.id, accountName(a)]))
   const invested = finance.activeInvestments.reduce((s, i) => s + i.amount, 0)
   const base30 = valueAt(finance.series, daysAgo(30))
   const delta30 = base30 === undefined ? null : finance.total - base30
   const pace = spending.prevSoFar > 0 ? Math.round(((spending.soFar - spending.prevSoFar) / spending.prevSoFar) * 100) : null
-  const next = dueSoon.find((row) => row.dueDate >= now)
+  const next = dueSoon.find((d) => d.dueDate >= now)
 
   const kpis: Kpi[] = [
     {
@@ -88,20 +107,20 @@ export function OverviewScreen() {
       value: formatMoney(spending.soFar),
       note: pace === null ? `previsto ${formatMoney(spending.monthTotal)}` : `${pace <= 0 ? '▼' : '▲'} ${Math.abs(pace)}% vs ${formatMonth(lastMonth, true)} no dia ${day}`,
       tone: pace === null ? undefined : pace <= 0 ? 'up' : 'down',
-      href: '#/expenses',
+      href: '#/transactions',
     },
     {
       label: 'Próximas faturas',
       value: formatMoney(statements.reduce((s, r) => s + r.amount, 0)),
-      note: statements.map((r) => r.bill.name).join(' + ') || 'nenhum cartão',
-      href: '#/expenses/cards',
+      note: statements.map((r) => r.card.name).join(' + ') || 'nenhum cartão',
+      href: '#/cards',
     },
     {
       label: 'Próximo vencimento',
       value: next ? formatMoney(next.amount) : '—',
-      note: next ? `${next.bill.name} · ${inDays(next.dueDate)}` : 'nada nos próximos 30 dias',
+      note: next ? `${next.name} · ${inDays(next.dueDate)}` : 'nada nos próximos 30 dias',
       tone: next && daysUntil(next.dueDate) <= 3 ? 'warn' : undefined,
-      href: '#/expenses/list',
+      href: next?.href ?? '#/expenses',
     },
   ]
 
@@ -173,26 +192,42 @@ export function OverviewScreen() {
               <CardTitle>Últimos lançamentos</CardTitle>
               <CardAction>
                 <Button variant="link" size="sm" asChild className="h-auto p-0">
-                  <a href="#/expenses/cards">Importar fatura CSV →</a>
+                  <a href="#/transactions">Ver todos →</a>
                 </Button>
               </CardAction>
             </CardHeader>
             <CardContent>
               {loading ? (
                 <Skeleton className="h-48 w-full" />
-              ) : bills.purchases.length === 0 ? (
-                <p className="py-6 text-center text-sm text-muted-foreground">Nenhuma compra no cartão ainda. Importe a fatura do Nubank em Cartões.</p>
+              ) : recent.length === 0 ? (
+                <p className="py-6 text-center text-sm text-muted-foreground">
+                  Nenhum lançamento ainda. Importe a fatura do Nubank em{' '}
+                  <a href="#/cards" className="text-primary underline-offset-4 hover:underline">
+                    Cartões
+                  </a>
+                  .
+                </p>
               ) : (
                 <ul className="text-sm">
-                  {bills.purchases.slice(0, 7).map((purchase) => (
-                    <li key={purchase.id} className="grid grid-cols-[3.5rem_1fr_auto] items-center gap-3 border-t py-2 first:border-t-0 sm:grid-cols-[3.5rem_1fr_9rem_7rem]">
-                      <span className="font-mono text-muted-foreground">{shortDate(purchase.date)}</span>
-                      <span className="truncate">
-                        {purchase.description}
-                        {purchase.installments > 1 && <span className="ml-2 font-mono text-xs text-muted-foreground">em {purchase.installments}x</span>}
+                  {recent.map((t) => (
+                    <li key={t.id} className="grid grid-cols-[3.5rem_1fr_auto] items-center gap-3 border-t py-2 first:border-t-0 sm:grid-cols-[3.5rem_1fr_9rem_7rem]">
+                      <span className="font-mono text-muted-foreground">{shortDate(t.date)}</span>
+                      <span className="flex min-w-0 flex-col">
+                        <span className="truncate">
+                          {t.description}
+                          {t.installment && (
+                            <span className="ml-2 font-mono text-xs text-muted-foreground">
+                              {t.installment.number}/{t.installment.count}
+                            </span>
+                          )}
+                        </span>
+                        <span className="truncate text-xs text-muted-foreground">{names.get(t.accountId)}</span>
                       </span>
-                      <span className="hidden truncate text-muted-foreground sm:block">{PURCHASE_CATEGORIES[purchase.category ?? 'other']}</span>
-                      <span className="text-right tabular-nums">{formatMoney(purchase.amount)}</span>
+                      <span className="hidden truncate text-muted-foreground sm:block">{categoryLabel(t.category)}</span>
+                      <span className={cn('text-right tabular-nums', t.kind === 'income' && 'text-primary')}>
+                        {t.kind === 'income' ? '+' : ''}
+                        {formatMoney(t.amount)}
+                      </span>
                     </li>
                   ))}
                 </ul>
@@ -212,8 +247,8 @@ export function OverviewScreen() {
                 <p className="py-6 text-center text-sm text-muted-foreground">Nada a pagar nos próximos 30 dias.</p>
               ) : (
                 <ul className="text-sm">
-                  {dueSoon.slice(0, 7).map((row) => (
-                    <DueRow key={`${row.bill.id}-${row.month}`} row={row} now={now} />
+                  {dueSoon.slice(0, 7).map((due) => (
+                    <DueRow key={due.key} due={due} now={now} />
                   ))}
                 </ul>
               )}
@@ -261,7 +296,7 @@ function KpiCell({ kpi, loading }: { kpi: Kpi; loading: boolean }) {
   )
 }
 
-function StatementPanel({ loading, statements }: { loading: boolean; statements: MonthRow[] }) {
+function StatementPanel({ loading, statements }: { loading: boolean; statements: StatementView[] }) {
   const [main, ...others] = statements
   if (loading) {
     return (
@@ -280,7 +315,7 @@ function StatementPanel({ loading, statements }: { loading: boolean; statements:
         </CardHeader>
         <CardContent className="text-sm text-muted-foreground">
           Nenhuma fatura em aberto.{' '}
-          <a href="#/expenses/cards" className="text-primary underline-offset-4 hover:underline">
+          <a href="#/cards" className="text-primary underline-offset-4 hover:underline">
             Cadastrar um cartão
           </a>
         </CardContent>
@@ -288,14 +323,18 @@ function StatementPanel({ loading, statements }: { loading: boolean; statements:
     )
   }
 
-  const card = main.bill.card
+  const card = main.card.card
   const limitShare = card?.limit ? Math.min(100, Math.round((main.amount / card.limit) * 100)) : null
   const slices = statementSlices(main)
 
   return (
     <Card>
       <CardHeader>
-        <CardTitle>{cardLabel(main.bill) || main.bill.name}</CardTitle>
+        <CardTitle>
+          <a href={`#/cards/${main.card.id}`} className="hover:text-primary">
+            {cardLabel(main.card) || main.card.name}
+          </a>
+        </CardTitle>
         <CardAction>
           <span className="font-mono text-xs text-muted-foreground">{inDays(main.dueDate)}</span>
         </CardAction>
@@ -304,8 +343,8 @@ function StatementPanel({ loading, statements }: { loading: boolean; statements:
         <div>
           <p className="text-3xl font-semibold tabular-nums">{formatMoney(main.amount)}</p>
           <p className="mt-1 text-sm text-muted-foreground">
-            Fatura de {formatMonth(main.month)} · vence {shortDate(main.dueDate)}
-            {main.estimated && ' · estimada'}
+            Fatura de {formatMonth(main.month)} · {main.status === 'open' ? 'aberta' : main.status === 'overdue' ? 'atrasada' : 'fechada'} · vence{' '}
+            {shortDate(main.dueDate)}
           </p>
         </div>
         {limitShare !== null && card && (
@@ -338,9 +377,9 @@ function StatementPanel({ loading, statements }: { loading: boolean; statements:
           </>
         )}
         {others.map((row) => (
-          <a key={row.bill.id} href="#/expenses/cards" className="flex items-center justify-between border-t pt-3 text-sm hover:text-primary">
+          <a key={row.card.id} href={`#/cards/${row.card.id}`} className="flex items-center justify-between border-t pt-3 text-sm hover:text-primary">
             <span>
-              {row.bill.name} <span className="font-mono text-xs text-muted-foreground">· vence {shortDate(row.dueDate)}</span>
+              {row.card.name} <span className="font-mono text-xs text-muted-foreground">· vence {shortDate(row.dueDate)}</span>
             </span>
             <span className="tabular-nums">{formatMoney(row.amount)}</span>
           </a>
@@ -351,11 +390,11 @@ function StatementPanel({ loading, statements }: { loading: boolean; statements:
 }
 
 /** The statement split by purchase category: the top four, then everything else. */
-function statementSlices(row: MonthRow): { label: string; amount: number }[] {
+function statementSlices(row: StatementView): { label: string; amount: number }[] {
   const totals = new Map<string, number>()
   const add = (label: string, amount: number) => totals.set(label, (totals.get(label) ?? 0) + amount)
-  for (const p of row.purchases) add(PURCHASE_CATEGORIES[p.purchase.category ?? 'other'], p.amount)
-  for (const c of row.charges) add('Assinaturas', c.subscription.amount)
+  for (const t of row.transactions) add(categoryLabel(t.category), t.kind === 'income' ? -t.amount : t.amount)
+  for (const c of row.charges) add(categoryLabel(c.subscription.category), c.subscription.amount)
   const sorted = [...totals].map(([label, amount]) => ({ label, amount })).sort((a, b) => b.amount - a.amount)
   const top = sorted.slice(0, 4)
   const rest = row.amount - top.reduce((s, x) => s + x.amount, 0)
@@ -364,18 +403,18 @@ function statementSlices(row: MonthRow): { label: string; amount: number }[] {
   return top.filter((s) => s.amount > 0)
 }
 
-function DueRow({ row, now }: { row: MonthRow; now: string }) {
-  const overdue = row.dueDate < now
+function DueRow({ due, now }: { due: Due; now: string }) {
+  const overdue = due.dueDate < now
   return (
     <li className="border-t first:border-t-0">
-      <a href={billHref(row.bill)} className="grid grid-cols-[3rem_1fr_auto] items-center gap-3 py-2 hover:text-primary">
-        <span className={cn('font-mono', overdue ? 'text-destructive' : 'text-muted-foreground')}>{shortDate(row.dueDate)}</span>
+      <a href={due.href} className="grid grid-cols-[3rem_1fr_auto] items-center gap-3 py-2 hover:text-primary">
+        <span className={cn('font-mono', overdue ? 'text-destructive' : 'text-muted-foreground')}>{shortDate(due.dueDate)}</span>
         <span className="flex min-w-0 items-center gap-2">
-          <span className="truncate">{row.bill.name}</span>
+          <span className="truncate">{due.name}</span>
           {overdue && <Badge variant="destructive">atrasada</Badge>}
-          {row.estimated && !overdue && <span className="text-xs text-muted-foreground">estimado</span>}
+          {due.estimated && !overdue && <span className="text-xs text-muted-foreground">estimado</span>}
         </span>
-        <span className="tabular-nums">{formatMoney(row.amount)}</span>
+        <span className="tabular-nums">{formatMoney(due.amount)}</span>
       </a>
     </li>
   )

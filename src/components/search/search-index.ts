@@ -1,9 +1,11 @@
 import type { LucideIcon } from "lucide-react"
-import { LandmarkIcon, PiggyBankIcon, ReceiptTextIcon, RepeatIcon, ShoppingBagIcon } from "lucide-react"
+import { CreditCardIcon, LandmarkIcon, PiggyBankIcon, ReceiptTextIcon, RepeatIcon, ShoppingBagIcon } from "lucide-react"
+import { categoryLabel } from "@/domain/categories"
 import { formatDate, formatMoney } from "@/lib/format"
-import { CYCLES, categoryLabel, type Subscription } from "@/modules/expenses/subscription-types"
-import { PURCHASE_CATEGORIES, billFrequency, billHref, cardLabel, isCard, scheduleLabel, type Bill, type CardPurchase } from "@/modules/expenses/types"
-import { ACCOUNT_TYPES, INVESTMENT_KINDS, accountLabel, type Investment } from "@/modules/finance/types"
+import { CYCLES, type Subscription } from "@/modules/expenses/subscription-types"
+import { BILLS_HREF, billFrequency, scheduleLabel, type Bill } from "@/modules/expenses/types"
+import { ACCOUNT_TYPES, INVESTMENT_KINDS, accountLabel, cardLabel, type Account, type Investment } from "@/modules/finance/types"
+import type { Transaction } from "@/modules/transactions/types"
 import type { InstitutionGroup } from "@/modules/finance/useFinance"
 
 export interface SearchItem {
@@ -19,9 +21,10 @@ export interface SearchItem {
 
 export interface SearchSources {
   accountGroups: InstitutionGroup[]
+  cards: Account[]
   investments: Investment[]
   bills: Bill[]
-  purchases: CardPurchase[]
+  transactions: Transaction[]
   subscriptions: Subscription[]
 }
 
@@ -61,41 +64,57 @@ export function buildSearchIndex(s: SearchSources): SearchItem[] {
     })
   }
 
+  for (const card of s.cards) {
+    items.push({
+      id: `card-${card.id}`,
+      group: "Cartões",
+      icon: CreditCardIcon,
+      title: card.name,
+      subtitle: clean([cardLabel(card), card.card?.limit ? `limite ${formatMoney(card.card.limit)}` : undefined]),
+      keywords: ["cartão", "fatura", "crédito", card.institution, card.card?.lastDigits ?? ""],
+      href: `#/cards/${card.id}`,
+    })
+  }
+
   for (const bill of s.bills) {
     items.push({
       id: `bill-${bill.id}`,
-      group: "Contas e cartões",
+      group: "Contas a pagar",
       icon: ReceiptTextIcon,
       title: bill.name,
       subtitle: clean([
-        isCard(bill) ? cardLabel(bill) || "cartão" : undefined,
         scheduleLabel(bill),
         bill.estimate ? `~${formatMoney(bill.estimate)}` : undefined,
         bill.endMonth && billFrequency(bill) !== "once" && "encerrada",
       ]),
-      keywords: isCard(bill)
-        ? [bill.notes, "cartão", "fatura", "crédito", bill.card?.bank ?? "", bill.card?.lastDigits ?? ""]
-        : [bill.notes, "conta"],
-      href: billHref(bill),
+      keywords: [categoryLabel(bill.category), bill.notes, "conta"],
+      href: BILLS_HREF,
     })
   }
 
-  const cards = new Map(s.bills.filter(isCard).map((card) => [card.id, card]))
-  for (const purchase of s.purchases) {
-    const card = cards.get(purchase.cardId)
+  const accounts = new Map([...s.cards, ...s.accountGroups.flatMap((g) => g.accounts.map((a) => a.account))].map((a) => [a.id, a]))
+  const groupTotals = new Map<string, number>()
+  for (const t of s.transactions) if (t.installment) groupTotals.set(t.installment.groupId, (groupTotals.get(t.installment.groupId) ?? 0) + t.amount)
+  const seen = new Set<string>()
+  for (const t of s.transactions) {
+    // One result per purchase, not per installment
+    if (t.installment && seen.has(t.installment.groupId)) continue
+    if (t.installment) seen.add(t.installment.groupId)
+    const account = accounts.get(t.accountId)
+    const total = t.installment ? (groupTotals.get(t.installment.groupId) ?? t.amount) : t.amount
     items.push({
-      id: `purchase-${purchase.id}`,
-      group: "Compras no cartão",
+      id: `tx-${t.id}`,
+      group: "Lançamentos",
       icon: ShoppingBagIcon,
-      title: purchase.description,
+      title: t.description,
       subtitle: clean([
-        formatMoney(purchase.amount),
-        purchase.installments > 1 && `${purchase.installments}x`,
-        formatDate(purchase.date),
-        card && (cardLabel(card) || card.name),
+        `${t.kind === "income" ? "+" : ""}${formatMoney(total)}`,
+        t.installment && `${t.installment.count}x`,
+        formatDate(t.installment?.purchaseDate ?? t.date),
+        account && (account.name || account.institution),
       ]),
-      keywords: [PURCHASE_CATEGORIES[purchase.category ?? "other"], "compra", "cartão"],
-      href: "#/expenses/cards",
+      keywords: [categoryLabel(t.category), t.notes, t.kind === "income" ? "entrada" : "compra"],
+      href: account?.type === "creditCard" ? `#/cards/${account.id}` : "#/transactions",
     })
   }
 

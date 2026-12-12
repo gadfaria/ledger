@@ -12,20 +12,12 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { currentMonth, formatMoneyInput, parseMoney } from '@/lib/format'
-import {
-  BILL_CATEGORIES,
-  billFrequency,
-  FREQUENCIES,
-  PAYMENT_METHODS,
-  PURCHASE_CATEGORIES,
-  type Bill,
-  type BillCategory,
-  type BillFrequency,
-  type PaymentMethod,
-} from './types'
+import { CategorySelect } from '@/components/category-select'
+import type { CategoryId } from '@/domain/categories'
+import { billFrequency, FREQUENCIES, PAYMENT_METHODS, type Bill, type BillFrequency, type PaymentMethod } from './types'
 import type { BillInput } from './useBills'
 
 interface BillFormDialogProps {
@@ -49,7 +41,7 @@ export function BillFormDialog(props: BillFormDialogProps) {
 
 function BillForm({ bill, onSubmit, onOpenChange, onDelete }: BillFormDialogProps) {
   const [name, setName] = useState(bill?.name ?? '')
-  const [category, setCategory] = useState<BillCategory>(bill?.category ?? 'electricity')
+  const [category, setCategory] = useState<CategoryId>(bill?.category ?? 'electricity')
   const [frequency, setFrequency] = useState<BillFrequency>(bill ? billFrequency(bill) : 'monthly')
   const [dueDay, setDueDay] = useState(String(bill?.dueDay ?? 10))
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(bill?.paymentMethod ?? 'boleto')
@@ -96,32 +88,7 @@ function BillForm({ bill, onSubmit, onOpenChange, onDelete }: BillFormDialogProp
           <Input id="bill-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ex.: Luz (Cemig)" autoFocus />
         </Field>
         <Field label="Categoria" id="bill-category">
-          <Select value={category} onValueChange={(v) => setCategory(v as BillCategory)}>
-            <SelectTrigger id="bill-category" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                <SelectLabel>Contas da casa</SelectLabel>
-                {/* Credit cards have their own form in Cartões; an old bill already in this category keeps it. */}
-                {Object.entries(BILL_CATEGORIES)
-                  .filter(([value]) => !(value in PURCHASE_CATEGORIES) && (value !== 'creditCard' || bill?.category === 'creditCard'))
-                  .map(([value, label]) => (
-                    <SelectItem key={value} value={value}>
-                      {label}
-                    </SelectItem>
-                  ))}
-              </SelectGroup>
-              <SelectGroup>
-                <SelectLabel>Gastos</SelectLabel>
-                {Object.entries(PURCHASE_CATEGORIES).map(([value, label]) => (
-                  <SelectItem key={value} value={value}>
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
+          <CategorySelect id="bill-category" value={category} onChange={setCategory} />
         </Field>
         <Field label="Forma de pagamento" id="bill-method">
           <Select value={paymentMethod} onValueChange={(v) => setPaymentMethod(v as PaymentMethod)}>

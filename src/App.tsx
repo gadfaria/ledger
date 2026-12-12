@@ -16,7 +16,7 @@ function decodeSegment(segment: string): string {
   }
 }
 
-/** Hash routing (#/expenses/cards): works on any static host and keeps the phone's back button. */
+/** Hash routing (#/cards/<id>): works on any static host and keeps the phone's back button. */
 function useRoute(): string[] {
   const [hash, setHash] = useState(() => location.hash)
   useEffect(() => {
@@ -44,7 +44,7 @@ export default function App() {
   // Unknown routes (and "/") land on the first module.
   const active = MODULES.find((m) => m.id === moduleId)
   const Screen = (active ?? MODULES[0]).Screen
-  // The nav entry for this route: a sub-page (#/expenses/cards) or the module itself.
+  // The nav entry for this route: a sub-page (#/expenses/subscriptions) or the module itself.
   const here = `#/${(active ?? MODULES[0]).id}`
   const activeHref = NAV.find((item) => item.href === `${here}/${path[0]}`)?.href ?? here
   return (

@@ -6,17 +6,42 @@ export const ACCOUNT_TYPES = {
   investment: 'Investimentos',
   pension: 'Previdência',
   crypto: 'Cripto',
+  creditCard: 'Cartão de crédito',
   other: 'Outro',
 } as const
 
 export type AccountType = keyof typeof ACCOUNT_TYPES
 
-/** Where money sits: a bank account, a brokerage, a wallet… */
+/** Where money sits or moves through: a bank account, a brokerage, a wallet, a credit card… */
 export interface Account extends Syncable {
   institution: string
   /** Optional label, e.g. "Caixinha viagem". Falls back to the type label. */
   name: string
   type: AccountType
+  /** Set on credit cards (type creditCard) */
+  card?: CardDetails
+}
+
+/** A credit card. Only the last digits: the full number, CVV or password never go in the store. */
+export interface CardDetails {
+  /** Last 4 digits, or empty */
+  lastDigits: string
+  /** Credit limit in cents, 0 when not set */
+  limit: number
+  /** Day the statement closes, 0 when not set */
+  closingDay: number
+  /** Day the statement is due */
+  dueDay: number
+}
+
+/** Credit cards are accounts with no balance history: their statements come from transactions. */
+export function isCard(account: Pick<Account, 'type'>): boolean {
+  return account.type === 'creditCard'
+}
+
+/** "Nubank •••• 4321" */
+export function cardLabel(account: Pick<Account, 'institution' | 'card'>): string {
+  return [account.institution, account.card?.lastDigits && `•••• ${account.card.lastDigits}`].filter(Boolean).join(' ')
 }
 
 /** The balance of an account on a given day. The latest one is the current balance. */

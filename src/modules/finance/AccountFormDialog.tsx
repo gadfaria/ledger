@@ -100,7 +100,9 @@ function AccountForm({ institutions, account, onSubmit, onOpenChange }: AccountF
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {Object.entries(ACCOUNT_TYPES).map(([value, label]) => (
+                {Object.entries(ACCOUNT_TYPES)
+                  .filter(([value]) => value !== 'creditCard')
+                  .map(([value, label]) => (
                   <SelectItem key={value} value={value}>
                     {label}
                   </SelectItem>

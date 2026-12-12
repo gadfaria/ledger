@@ -1,18 +1,27 @@
 import { newSyncable } from '@/domain/merge'
 import { SCHEMA_VERSION } from '@/domain/types'
+import type { CategoryId } from '@/domain/categories'
 import { addDays, addMonths, currentMonth, dayOfMonth, shiftMonth, today } from '@/lib/format'
-import { firstStatementMonth, type Bill, type BillPayment, type BillsData, type CardPurchase, type PurchaseCategory } from '@/modules/expenses/types'
+import { buildStatement, firstStatementMonth, splitPurchase } from '@/modules/cards/statements'
+import type { Bill, BillPayment, BillsData } from '@/modules/expenses/types'
 import type { Subscription, SubscriptionsData } from '@/modules/expenses/subscription-types'
 import type { Account, BalanceEntry, FinanceData, Investment } from '@/modules/finance/types'
+import type { Statement, Transaction, TransactionsData } from '@/modules/transactions/types'
 
 /** Example data for demo mode, dated relative to today so the current month always has something. */
 export function seedCollections(): Record<string, object> {
-  const expenses = seedExpenses()
-  const card = (name: string) => expenses.bills.find((b) => b.name === name)!
+  const finance = seedFinance()
+  const account = (name: string) => finance.accounts.find((a) => a.name === name)!
+  const checking = finance.accounts.find((a) => a.institution === 'Nubank' && a.type === 'checking')!
+  const subscriptions = seedSubscriptions(account('Nubank'), account('Itaú Personnalité'))
   return {
-    finance: { schemaVersion: SCHEMA_VERSION, ...seedFinance() },
-    expenses: { schemaVersion: SCHEMA_VERSION, ...expenses },
-    subscriptions: { schemaVersion: SCHEMA_VERSION, ...seedSubscriptions(card('Nubank'), card('Itaú Personnalité')) },
+    finance: { schemaVersion: SCHEMA_VERSION, ...finance },
+    expenses: { schemaVersion: SCHEMA_VERSION, ...seedBills() },
+    subscriptions: { schemaVersion: SCHEMA_VERSION, ...subscriptions },
+    transactions: {
+      schemaVersion: SCHEMA_VERSION,
+      ...seedTransactions(account('Nubank'), account('Itaú Personnalité'), checking, subscriptions.subscriptions),
+    },
   }
 }
 
@@ -57,14 +66,18 @@ function seedFinance(): FinanceData {
     investment({ institution: 'Nubank', name: 'CDB Liquidez diária', kind: 'cdb', amount: reais(5_000), investedAt: addMonths(now, -18), maturity: addMonths(now, -6), rate: '100% CDI', redeemedAt: addMonths(now, -6), redeemedAmount: reais(5_640) }),
   ]
 
+  const card = (institution: string, name: string, lastDigits: string, limit: number, closingDay: number, dueDay: number) =>
+    accounts.push({ ...newSyncable(), institution, name, type: 'creditCard', card: { lastDigits, limit: reais(limit), closingDay, dueDay } })
+  card('Nubank', 'Nubank', '4321', 12_000, 8, 15)
+  card('Itaú', 'Itaú Personnalité', '9876', 20_000, 15, 22)
+
   return { accounts, balances, investments }
 }
 
-function seedExpenses(): BillsData {
+function seedBills(): BillsData {
   const month = currentMonth()
   const bills: Bill[] = []
   const payments: BillPayment[] = []
-  const purchases: CardPurchase[] = []
 
   function bill(fields: Partial<Bill> & Pick<Bill, 'name' | 'category' | 'dueDay' | 'estimate'>): Bill {
     const b: Bill = {
@@ -105,60 +118,76 @@ function seedExpenses(): BillsData {
   history(bill({ name: 'Água (Sabesp)', category: 'water', dueDay: 20, estimate: reais(95), paymentMethod: 'autoDebit' }), (i) => 82 + (i % 4) * 6)
   bill({ name: 'Gás', category: 'gas', dueDay: 25, estimate: reais(60) })
   history(bill({ name: 'Internet Vivo Fibra', category: 'internet', dueDay: 12, estimate: reais(120), paymentMethod: 'card' }), () => 119.9)
-  bill({ name: 'IPTU', category: 'tax', dueDay: 10, estimate: reais(1_850), frequency: 'yearly', startMonth: `${month.slice(0, 4)}-02` })
-  bill({ name: 'IPVA', category: 'tax', dueDay: 20, estimate: reais(2_340), frequency: 'yearly', startMonth: `${month.slice(0, 4)}-01` })
+  bill({ name: 'IPTU', category: 'taxes', dueDay: 10, estimate: reais(1_850), frequency: 'yearly', startMonth: `${month.slice(0, 4)}-02` })
+  bill({ name: 'IPVA', category: 'taxes', dueDay: 20, estimate: reais(2_340), frequency: 'yearly', startMonth: `${month.slice(0, 4)}-01` })
 
-  const nubank = bill({
-    name: 'Nubank',
-    category: 'creditCard',
-    dueDay: 15,
-    estimate: reais(2_500),
-    paymentMethod: 'autoDebit',
-    card: { bank: 'Nubank', lastDigits: '4321', limit: reais(12_000), closingDay: 8 },
-  })
-  const itau = bill({
-    name: 'Itaú Personnalité',
-    category: 'creditCard',
-    dueDay: 22,
-    estimate: reais(1_200),
-    card: { bank: 'Itaú', lastDigits: '9876', limit: reais(20_000), closingDay: 15 },
-  })
-  history(nubank, (i) => 2_300 + i * 140, 4)
-  history(itau, (i) => 1_050 + i * 90, 4)
-
-  function purchase(card: Bill, description: string, category: PurchaseCategory, amount: number, daysAgo: number, installments = 1) {
-    const date = addDays(today(), -daysAgo)
-    purchases.push({
-      ...newSyncable(),
-      cardId: card.id,
-      description,
-      category,
-      amount: reais(amount),
-      date,
-      installments,
-      firstMonth: firstStatementMonth(card, date),
-    })
-  }
-
-  purchase(nubank, 'Pão de Açúcar', 'groceries', 487.32, 2)
-  purchase(nubank, 'iFood', 'food', 89.9, 3)
-  purchase(nubank, 'Uber', 'transport', 34.5, 4)
-  purchase(nubank, 'Posto Shell', 'car', 260, 6)
-  purchase(nubank, 'Mercado Livre — fone Bluetooth', 'shopping', 399, 9, 3)
-  purchase(nubank, 'Petz — ração', 'pet', 215.4, 12)
-  purchase(nubank, 'Carrefour', 'groceries', 612.15, 16)
-  purchase(nubank, 'Restaurante Madero', 'food', 186, 20)
-  purchase(nubank, 'Smart TV 55"', 'home', 3_299, 70, 10)
-  purchase(itau, 'Passagem aérea GOL', 'travel', 1_480, 5, 4)
-  purchase(itau, 'Renner', 'clothing', 329.7, 11)
-  purchase(itau, 'Drogasil', 'health', 142.8, 14)
-  purchase(itau, 'Cinemark', 'leisure', 96, 18)
-  purchase(itau, 'Curso de inglês online', 'education', 1_188, 40, 12)
-
-  return { bills, payments, purchases }
+  return { bills, payments }
 }
 
-function seedSubscriptions(nubank: Bill, itau: Bill): SubscriptionsData {
+function seedTransactions(nubank: Account, itau: Account, checking: Account, subscriptions: Subscription[]): TransactionsData {
+  const now = today()
+  const transactions: Transaction[] = []
+  const statements: Statement[] = []
+
+  function add(account: Account, description: string, category: CategoryId, amount: number, daysAgo: number, count = 1, kind: Transaction['kind'] = 'expense') {
+    const date = addDays(now, -daysAgo)
+    const input = { kind, description, category, accountId: account.id, amount: reais(amount), date, count, notes: '' }
+    const firstStatement = account.card ? firstStatementMonth(account.card, date) : undefined
+    const groupId = newSyncable().id
+    for (const t of splitPurchase({ ...input, firstStatement }, groupId)) transactions.push({ ...newSyncable(), ...t })
+  }
+
+  add(nubank, 'Pão de Açúcar', 'groceries', 487.32, 2)
+  add(nubank, 'iFood', 'restaurants', 89.9, 3)
+  add(nubank, 'Uber', 'rides', 34.5, 4)
+  add(nubank, 'Posto Shell', 'fuel', 260, 6)
+  add(nubank, 'Estorno iFood', 'refund', 42.5, 7, 1, 'income')
+  add(nubank, 'Mercado Livre — fone Bluetooth', 'shopping', 399, 9, 3)
+  add(nubank, 'Petz — ração', 'pet', 215.4, 12)
+  add(nubank, 'Carrefour', 'groceries', 612.15, 16)
+  add(nubank, 'Restaurante Madero', 'restaurants', 186, 20)
+  add(nubank, 'Uber', 'rides', 27.8, 24)
+  add(nubank, 'Smart TV 55"', 'home', 3_299, 70, 10)
+  add(itau, 'Passagem aérea GOL', 'travel', 1_480, 5, 4)
+  add(itau, 'Renner', 'clothing', 329.7, 11)
+  add(itau, 'Drogasil', 'health', 142.8, 14)
+  add(itau, 'Cinemark', 'leisure', 96, 18)
+  add(itau, 'Curso de inglês online', 'education', 1_188, 40, 12)
+
+  // Money in and out of the checking account: salary on the 5th, a few Pix
+  for (let i = 3; i >= 0; i -= 1) {
+    const date = dayOfMonth(shiftMonth(currentMonth(), -i), 5)
+    if (date > now) continue
+    transactions.push({ ...newSyncable(), kind: 'income', amount: reais(12_400), date, description: 'Salário', category: 'salary', accountId: checking.id, notes: '' })
+  }
+  add(checking, 'Pix — diarista', 'services', 220, 8)
+  add(checking, 'Feira', 'groceries', 74, 10)
+  add(checking, 'Rendimento caixinha', 'investmentIncome', 38.2, 1, 1, 'income')
+
+  // Past statements were paid; older ones were never imported, so only their total is known.
+  for (const card of [nubank, itau]) {
+    const open = firstStatementMonth(card.card!, now)
+    for (let k = 1; k <= 4; k += 1) {
+      const month = shiftMonth(open, -k)
+      const view = buildStatement(card, month, transactions, [], subscriptions, now)
+      if (view.dueDate >= now) continue
+      const unitemized = k === 1 ? 0 : reais((card === nubank ? 1_900 : 850) + k * 120)
+      statements.push({
+        ...newSyncable(),
+        cardId: card.id,
+        month,
+        amount: unitemized ? view.itemized + unitemized : 0,
+        paidAt: addDays(view.dueDate, -1),
+        notes: '',
+        attachments: [],
+      })
+    }
+  }
+
+  return { transactions, statements }
+}
+
+function seedSubscriptions(nubank: Account, itau: Account): SubscriptionsData {
   const now = today()
   const sub = (fields: Pick<Subscription, 'name' | 'category' | 'amount' | 'cycle' | 'startDate'> & Partial<Subscription>): Subscription => ({
     ...newSyncable(),
@@ -176,8 +205,8 @@ function seedSubscriptions(nubank: Bill, itau: Bill): SubscriptionsData {
       sub({ name: 'Spotify Família', category: 'streaming', amount: reais(34.9), cycle: 'monthly', startDate: addDays(addMonths(now, -20), 5) }),
       sub({ name: 'iCloud+ 200 GB', category: 'software', amount: reais(14.9), cycle: 'monthly', startDate: addDays(addMonths(now, -40), -3) }),
       sub({ name: 'Amazon Prime', category: 'streaming', amount: reais(166.8), cycle: 'yearly', startDate: addDays(addMonths(now, -11), 12), paymentMethod: itau.name, cardId: itau.id }),
-      sub({ name: 'Smart Fit', category: 'health', amount: reais(129.9), cycle: 'monthly', startDate: addDays(addMonths(now, -9), 8), paymentMethod: 'Débito automático', cardId: undefined }),
-      sub({ name: 'Plano de celular Claro', category: 'telecom', amount: reais(69.9), cycle: 'monthly', startDate: addDays(addMonths(now, -24), 1) }),
+      sub({ name: 'Smart Fit', category: 'fitness', amount: reais(129.9), cycle: 'monthly', startDate: addDays(addMonths(now, -9), 8), paymentMethod: 'Débito automático', cardId: undefined }),
+      sub({ name: 'Plano de celular Claro', category: 'internet', amount: reais(69.9), cycle: 'monthly', startDate: addDays(addMonths(now, -24), 1) }),
       sub({ name: 'Seguro residencial', category: 'insurance', amount: reais(312), cycle: 'semiannual', startDate: addDays(addMonths(now, -5), 20), paymentMethod: itau.name, cardId: itau.id }),
       sub({ name: 'Disney+', category: 'streaming', amount: reais(33.9), cycle: 'monthly', startDate: addMonths(now, -15), cancelledAt: addMonths(now, -2) }),
     ],

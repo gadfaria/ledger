@@ -33,12 +33,12 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { currentMonth, daysUntil, formatDate, formatMoney } from '@/lib/format'
+import { daysUntil, formatDate, formatMoney } from '@/lib/format'
 import { SubscriptionFormDialog } from './SubscriptionFormDialog'
-import { CYCLES, categoryLabel, type Subscription } from './subscription-types'
+import { categoryLabel } from '@/domain/categories'
+import { useFinance } from '@/modules/finance/useFinance'
+import { CYCLES, type Subscription } from './subscription-types'
 import { useSubscriptions, type CategoryTotal, type SubscriptionRow } from './useSubscriptions'
-import { isCard } from './types'
-import { useBills } from './useBills'
 
 type Confirm = { kind: 'cancel' | 'delete'; subscription: Subscription }
 
@@ -51,9 +51,7 @@ function inDays(isoDate: string): string {
 
 export function SubscriptionsScreen() {
   const subs = useSubscriptions()
-  const bills = useBills()
-  const thisMonth = currentMonth()
-  const cards = bills.bills.filter((b) => isCard(b) && (!b.endMonth || b.endMonth >= thisMonth))
+  const { cards } = useFinance()
   const [view, setView] = useState<'active' | 'cancelled'>('active')
   const [dialog, setDialog] = useState<{ subscription?: Subscription } | null>(null)
   const [confirm, setConfirm] = useState<Confirm | null>(null)

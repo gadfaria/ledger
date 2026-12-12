@@ -1,7 +1,9 @@
+import type { CategoryId } from '@/domain/categories'
 import { parseMoney, shiftMonth } from '@/lib/format'
-import type { Subscription } from './subscription-types'
-import { firstStatementMonth, installmentIn, type Bill, type CardPurchase, type PurchaseCategory } from './types'
-import type { PurchaseInput } from './useBills'
+import type { Subscription } from '@/modules/expenses/subscription-types'
+import type { CardDetails } from '@/modules/finance/types'
+import type { PurchaseInput, Transaction } from '@/modules/transactions/types'
+import { firstStatementMonth } from './statements'
 
 /**
  * Import of a Nubank credit card statement exported as CSV ("Exportar fatura"):
@@ -14,7 +16,7 @@ import type { PurchaseInput } from './useBills'
  * Older exports add a `category` column; columns are found by name, in English or Portuguese.
  */
 
-/** purchase: becomes a CardPurchase; credit: refunds and discounts; payment: the previous statement being paid; subscription: already tracked in Assinaturas */
+/** purchase: money out; credit: refunds and discounts (money in); payment: the previous statement being paid; subscription: already tracked in Assinaturas */
 export type ImportKind = 'purchase' | 'credit' | 'payment' | 'subscription'
 
 export interface ImportRow {
@@ -125,13 +127,17 @@ export function merchantKey(description: string): string {
     .join(' ')
 }
 
-/** Checked in order: "mercado livre" must win over "mercado". */
-const RULES: [RegExp, PurchaseCategory][] = [
+/** Checked in order: "mercado livre" must win over "mercado", "smart fit" over the rest. */
+const RULES: [RegExp, CategoryId][] = [
   [/mercado ?livre|mercadolivre|amazon|aliexpress|shopee|shein|magalu|magazine luiza|americanas|casas bahia/, 'shopping'],
-  [/ifood|rappi|restaurante|lanchonete|padaria|burger|mc ?donald|pizza|sushi|starbucks|cafe|outback|madero|subway|ze delivery|habib/, 'food'],
+  [/netflix|spotify|disney|hbo ?max|prime ?video|globoplay|deezer|youtube ?premium|paramount|crunchyroll/, 'streaming'],
+  [/apple\.com|icloud|google ?one|microsoft|adobe|openai|chatgpt|notion|dropbox/, 'software'],
+  [/smart ?fit|bodytech|academia|gympass|wellhub|totalpass/, 'fitness'],
+  [/ifood|rappi|restaurante|lanchonete|padaria|burger|mc ?donald|pizza|sushi|starbucks|cafe|outback|madero|subway|ze delivery|habib/, 'restaurants'],
   [/supermerc|mercado|carrefour|pao de acucar|assai|atacad|hortifruti|sams club|st marche|oba /, 'groceries'],
-  [/posto|shell|ipiranga|petrobras|combust|estacion|sem parar|conectcar|veloe|auto ?pecas|lava ?jato|detran/, 'car'],
-  [/uber|99 ?app|99pop|cabify|metro|bilhete unico|sptrans|onibus|buser/, 'transport'],
+  [/posto|shell|ipiranga|petrobras|combust/, 'fuel'],
+  [/estacion|sem parar|conectcar|veloe|auto ?pecas|lava ?jato|detran/, 'car'],
+  [/uber|99 ?app|99pop|cabify|metro|bilhete unico|sptrans|onibus|buser/, 'rides'],
   [/petz|cobasi|pet ?shop|petlove|veterin/, 'pet'],
   [/drogasil|droga ?raia|drogaria|farmacia|pague menos|panvel|hospital|clinica|laborat|fleury|dentist|unimed/, 'health'],
   [/udemy|alura|coursera|escola|faculdade|curso|livraria/, 'education'],
@@ -140,26 +146,26 @@ const RULES: [RegExp, PurchaseCategory][] = [
   [/renner|riachuelo|c ?& ?a|zara|hering|centauro|netshoes|nike|adidas/, 'clothing'],
   [/boticario|natura|sephora|salao|barbearia|beleza/, 'beauty'],
   [/leroy|telhanorte|tok ?stok|etna|camicado|ikea|casa ?show/, 'home'],
-  [/iof|anuidade|tarifa|juros|encargo/, 'services'],
+  [/iof|anuidade|tarifa|juros|encargo/, 'fees'],
 ]
 
 /**
  * A category for an imported purchase: the one used last time for the same merchant,
  * otherwise a keyword rule, otherwise Outros.
  */
-export function suggestCategory(description: string, learned: Map<string, PurchaseCategory>): PurchaseCategory {
+export function suggestCategory(description: string, learned: Map<string, CategoryId>): CategoryId {
   const known = learned.get(merchantKey(description))
   if (known) return known
   const text = normalize(description)
   return RULES.find(([pattern]) => pattern.test(text))?.[1] ?? 'other'
 }
 
-/** Merchant → category from purchases already registered, newest last so it wins. */
-export function learnCategories(purchases: CardPurchase[]): Map<string, PurchaseCategory> {
-  const learned = new Map<string, PurchaseCategory>()
-  const sorted = [...purchases].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
-  for (const purchase of sorted) {
-    if (purchase.category && purchase.category !== 'other') learned.set(merchantKey(purchase.description), purchase.category)
+/** Merchant → category from spending already registered, newest last so it wins. */
+export function learnCategories(transactions: Transaction[]): Map<string, CategoryId> {
+  const learned = new Map<string, CategoryId>()
+  const sorted = transactions.filter((t) => t.kind === 'expense').sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
+  for (const t of sorted) {
+    if (t.category !== 'other') learned.set(merchantKey(t.description), t.category)
   }
   return learned
 }
@@ -182,7 +188,7 @@ export function markSubscriptions(rows: ImportRow[], subscriptions: Subscription
 }
 
 /** The statement the file belongs to: from a date in the file name (Nubank_2027-01-15.csv), else the newest one-off purchase. */
-export function guessStatementMonth(fileName: string, rows: ImportRow[], card: Pick<Bill, 'dueDay' | 'card'>): string | null {
+export function guessStatementMonth(fileName: string, rows: ImportRow[], card: Pick<CardDetails, 'dueDay' | 'closingDay'>): string | null {
   const fromName = fileName.match(/(\d{4})-(\d{2})-\d{2}/)
   if (fromName) return `${fromName[1]}-${fromName[2]}`
   const latest = rows
@@ -193,39 +199,41 @@ export function guessStatementMonth(fileName: string, rows: ImportRow[], card: P
   return latest ? firstStatementMonth(card, latest) : null
 }
 
-/** The purchase a row becomes: installments are rebuilt from "Parcela k/n" so later statements recognize them. */
-export function toPurchase(row: ImportRow, cardId: string, statementMonth: string, category: PurchaseCategory): PurchaseInput {
+/** What a row becomes: installments are rebuilt from "Parcela k/n", so every installment exists and later statements recognize theirs. */
+export function toPurchase(row: ImportRow, cardId: string, statementMonth: string, category: CategoryId): PurchaseInput {
   const count = row.installment?.count ?? 1
   const number = row.installment?.number ?? 1
   return {
-    cardId,
+    kind: row.kind === 'credit' ? 'income' : 'expense',
     description: row.description,
     category,
-    amount: row.amount * count,
+    accountId: cardId,
+    amount: Math.abs(row.amount) * count,
     date: row.date,
-    installments: count,
-    firstMonth: shiftMonth(statementMonth, -(number - 1)),
+    count,
+    firstStatement: shiftMonth(statementMonth, -(number - 1)),
+    notes: '',
   }
 }
 
 /**
- * Rows already registered on the card, keyed by line. A row matches a purchase with the same
- * installments, the same share in this statement (to the cent) and the same date or merchant.
- * Each purchase matches one row at most, so two equal coffees on the same day stay two.
+ * Rows already registered in this statement, keyed by line. A row matches a transaction of the
+ * same kind and amount (to the cent), the same installment, and the same date or merchant.
+ * Each transaction matches one row at most, so two equal coffees on the same day stay two.
  */
-export function findDuplicates(rows: ImportRow[], existing: CardPurchase[], cardId: string, statementMonth: string): Set<number> {
-  const candidates = existing.filter((p) => p.cardId === cardId && !p.deleted)
+export function findDuplicates(rows: ImportRow[], existing: Transaction[], cardId: string, statementMonth: string): Set<number> {
+  const candidates = existing.filter((t) => t.accountId === cardId && t.statementMonth === statementMonth && !t.deleted)
   const used = new Set<string>()
   const duplicates = new Set<number>()
   for (const row of rows) {
-    if (row.kind !== 'purchase') continue
-    const count = row.installment?.count ?? 1
-    const match = candidates.find((p) => {
-      if (used.has(p.id) || p.installments !== count) return false
-      const share = installmentIn(p, statementMonth)
-      if (!share || Math.abs(share.amount - row.amount) > 1) return false
-      if (row.installment && share.number !== row.installment.number) return false
-      return p.date === row.date || merchantKey(p.description) === merchantKey(row.description)
+    if (row.kind !== 'purchase' && row.kind !== 'credit') continue
+    const kind = row.kind === 'credit' ? 'income' : 'expense'
+    const match = candidates.find((t) => {
+      if (used.has(t.id) || t.kind !== kind || Math.abs(t.amount - Math.abs(row.amount)) > 1) return false
+      if ((t.installment?.count ?? 1) !== (row.installment?.count ?? 1)) return false
+      if (row.installment && t.installment?.number !== row.installment.number) return false
+      const date = t.installment?.purchaseDate ?? t.date
+      return date === row.date || merchantKey(t.description) === merchantKey(row.description)
     })
     if (match) {
       used.add(match.id)

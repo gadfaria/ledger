@@ -10,19 +10,17 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Textarea } from '@/components/ui/textarea'
-import { currentMonth, formatMoneyInput, parseMoney } from '@/lib/format'
-import { PAYMENT_METHODS, type Bill, type PaymentMethod } from './types'
-import type { BillInput } from './useBills'
+import { formatMoneyInput, parseMoney } from '@/lib/format'
+import type { Account } from '@/modules/finance/types'
+import type { CardInput } from '@/modules/finance/useFinance'
 
 interface CardFormDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** A credit card bill to edit; empty for a new card */
-  card?: Bill
-  onSubmit: (input: BillInput) => Promise<boolean>
-  onDelete?: (card: Bill) => void
+  /** A card to edit; empty for a new one */
+  card?: Account
+  onSubmit: (input: CardInput) => Promise<boolean>
+  onDelete?: (card: Account) => void
 }
 
 export function CardFormDialog(props: CardFormDialogProps) {
@@ -40,14 +38,11 @@ const validDay = (day: number) => day >= 1 && day <= 31
 function CardForm({ card, onSubmit, onOpenChange, onDelete }: CardFormDialogProps) {
   const details = card?.card
   const [name, setName] = useState(card?.name ?? '')
-  const [bank, setBank] = useState(details?.bank ?? '')
+  const [bank, setBank] = useState(card?.institution ?? '')
   const [lastDigits, setLastDigits] = useState(details?.lastDigits ?? '')
   const [limit, setLimit] = useState(details?.limit ? formatMoneyInput(details.limit) : '')
   const [closingDay, setClosingDay] = useState(details?.closingDay ? String(details.closingDay) : '')
-  const [dueDay, setDueDay] = useState(String(card?.dueDay ?? 10))
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(card?.paymentMethod ?? 'autoDebit')
-  const [estimate, setEstimate] = useState(card?.estimate ? formatMoneyInput(card.estimate) : '')
-  const [notes, setNotes] = useState(card?.notes ?? '')
+  const [dueDay, setDueDay] = useState(String(details?.dueDay ?? 10))
   const [pending, setPending] = useState(false)
 
   const due = Math.round(Number(dueDay))
@@ -59,16 +54,9 @@ function CardForm({ card, onSubmit, onOpenChange, onDelete }: CardFormDialogProp
     if (!valid) return
     setPending(true)
     const ok = await onSubmit({
+      institution: bank.trim(),
       name: name.trim(),
-      category: 'creditCard',
-      frequency: 'monthly',
-      dueDay: due,
-      paymentMethod,
-      estimate: parseMoney(estimate) ?? 0,
-      startMonth: card?.startMonth ?? currentMonth(),
-      endMonth: card?.endMonth ?? '',
-      notes: notes.trim(),
-      card: { bank: bank.trim(), lastDigits, limit: parseMoney(limit) ?? 0, closingDay: closing },
+      card: { lastDigits, limit: parseMoney(limit) ?? 0, closingDay: closing, dueDay: due },
     })
     setPending(false)
     if (ok) onOpenChange(false)
@@ -79,7 +67,7 @@ function CardForm({ card, onSubmit, onOpenChange, onDelete }: CardFormDialogProp
       <DialogHeader>
         <DialogTitle>{card ? 'Editar cartão' : 'Novo cartão'}</DialogTitle>
         <DialogDescription>
-          A fatura de cada mês aparece em Cartões e no Resumo. Guarde só os 4 últimos dígitos: nunca o número completo, o CVV ou a senha.
+          O dia de fechamento decide em que fatura cada compra cai. Guarde só os 4 últimos dígitos: nunca o número completo, o CVV ou a senha.
         </DialogDescription>
       </DialogHeader>
 
@@ -121,35 +109,6 @@ function CardForm({ card, onSubmit, onOpenChange, onDelete }: CardFormDialogProp
             inputMode="decimal"
             className="tabular-nums"
           />
-        </Field>
-        <Field label="Fatura média" optional id="card-estimate">
-          <Input
-            id="card-estimate"
-            value={estimate}
-            onChange={(e) => setEstimate(e.target.value)}
-            placeholder="0,00"
-            inputMode="decimal"
-            className="tabular-nums"
-          />
-        </Field>
-        <Field label="Pagamento da fatura" id="card-method" className="col-span-2">
-          <Select value={paymentMethod} onValueChange={(v) => setPaymentMethod(v as PaymentMethod)}>
-            <SelectTrigger id="card-method" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {Object.entries(PAYMENT_METHODS)
-                .filter(([value]) => value !== 'card')
-                .map(([value, label]) => (
-                  <SelectItem key={value} value={value}>
-                    {label}
-                  </SelectItem>
-                ))}
-            </SelectContent>
-          </Select>
-        </Field>
-        <Field label="Observações" optional id="card-notes" className="col-span-2">
-          <Textarea id="card-notes" value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} placeholder="Ex.: app do banco, telefone da central" />
         </Field>
       </div>
 

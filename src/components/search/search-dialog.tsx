@@ -14,6 +14,7 @@ import { MODULES, SUB_PAGES } from "@/modules"
 import { useBills } from "@/modules/expenses/useBills"
 import { useSubscriptions } from "@/modules/expenses/useSubscriptions"
 import { useFinance } from "@/modules/finance/useFinance"
+import { useTransactions } from "@/modules/transactions/useTransactions"
 import { buildSearchIndex, normalize, type SearchItem } from "./search-index"
 
 /**
@@ -52,15 +53,17 @@ function SearchPanel({ onNavigate }: { onNavigate: () => void }) {
   const finance = useFinance()
   const bills = useBills()
   const subs = useSubscriptions()
-  const loading = finance.loading || bills.loading || subs.loading
+  const tx = useTransactions()
+  const loading = finance.loading || bills.loading || subs.loading || tx.loading
 
   const items = loading
     ? []
     : buildSearchIndex({
         accountGroups: finance.groups,
+        cards: finance.cards,
         investments: [...finance.activeInvestments, ...finance.redeemedInvestments],
         bills: bills.bills,
-        purchases: bills.purchases,
+        transactions: tx.transactions,
         subscriptions: [...subs.active, ...subs.cancelled].map((r) => r.subscription),
       })
 
@@ -77,7 +80,7 @@ function SearchPanel({ onNavigate }: { onNavigate: () => void }) {
       <CommandInput
         value={search}
         onValueChange={setSearch}
-        placeholder="Buscar conta, investimento, cartão, assinatura…"
+        placeholder="Buscar lançamento, cartão, conta, assinatura…"
       />
       <CommandList className="max-h-[60svh]">
         {loading && search && (

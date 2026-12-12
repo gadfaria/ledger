@@ -3,7 +3,8 @@ import { newSyncable, touch } from '@/domain/merge'
 import type { Syncable } from '@/domain/types'
 import { today } from '@/lib/format'
 import { useCollection } from '@/storage/useCollection'
-import { monthlyCost, nextCharge, type Category, type Subscription, type SubscriptionsData } from './subscription-types'
+import type { CategoryId } from '@/domain/categories'
+import { monthlyCost, nextCharge, type Subscription, type SubscriptionsData } from './subscription-types'
 
 const EMPTY: SubscriptionsData = { subscriptions: [] }
 
@@ -17,7 +18,7 @@ export interface SubscriptionRow {
 }
 
 export interface CategoryTotal {
-  category: Category
+  category: CategoryId
   monthly: number
   count: number
 }
@@ -41,7 +42,7 @@ export function useSubscriptions() {
       .map(toRow)
       .sort((a, b) => b.subscription.cancelledAt.localeCompare(a.subscription.cancelledAt))
 
-    const byCategory = new Map<Category, CategoryTotal>()
+    const byCategory = new Map<CategoryId, CategoryTotal>()
     for (const row of active) {
       const category = row.subscription.category
       const total = byCategory.get(category) ?? { category, monthly: 0, count: 0 }

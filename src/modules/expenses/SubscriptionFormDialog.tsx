@@ -13,7 +13,9 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { formatDate, formatMoney, formatMoneyInput, parseMoney, today } from '@/lib/format'
-import { CATEGORIES, CYCLES, nextCharge, type Category, type Cycle, type Subscription } from './subscription-types'
+import { CategorySelect } from '@/components/category-select'
+import type { CategoryId } from '@/domain/categories'
+import { CYCLES, nextCharge, type Cycle, type Subscription } from './subscription-types'
 import type { SubscriptionInput } from './useSubscriptions'
 
 interface SubscriptionFormDialogProps {
@@ -21,7 +23,7 @@ interface SubscriptionFormDialogProps {
   onOpenChange: (open: boolean) => void
   subscription?: Subscription
   paymentMethods: string[]
-  /** Cards from Gastos › Cartões, offered as payment methods */
+  /** Cards from Cartões, offered as payment methods */
   cards: { id: string; name: string }[]
   onSubmit: (input: SubscriptionInput) => Promise<boolean>
 }
@@ -40,7 +42,7 @@ const OTHER = 'other'
 
 function SubscriptionForm({ subscription, paymentMethods, cards, onSubmit, onOpenChange }: SubscriptionFormDialogProps) {
   const [name, setName] = useState(subscription?.name ?? '')
-  const [category, setCategory] = useState<Category>(subscription?.category ?? 'streaming')
+  const [category, setCategory] = useState<CategoryId>(subscription?.category ?? 'streaming')
   const [amountText, setAmountText] = useState(subscription ? formatMoneyInput(subscription.amount) : '')
   const [cycle, setCycle] = useState<Cycle>(subscription?.cycle ?? 'monthly')
   const [startDate, setStartDate] = useState(subscription?.startDate ?? today())
@@ -92,18 +94,7 @@ function SubscriptionForm({ subscription, paymentMethods, cards, onSubmit, onOpe
           <Input id="sub-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ex.: Netflix" autoFocus />
         </Field>
         <Field label="Categoria" id="sub-category">
-          <Select value={category} onValueChange={(v) => setCategory(v as Category)}>
-            <SelectTrigger id="sub-category" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {Object.entries(CATEGORIES).map(([value, label]) => (
-                <SelectItem key={value} value={value}>
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <CategorySelect id="sub-category" value={category} onChange={setCategory} />
         </Field>
         <Field label="Frequência" id="sub-cycle">
           <Select value={cycle} onValueChange={(v) => setCycle(v as Cycle)}>

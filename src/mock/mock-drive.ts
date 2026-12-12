@@ -5,7 +5,8 @@ import { seedCollections } from './seed'
  * Demo mode: an in-memory Drive kept in localStorage, so edits survive a reload.
  * Only the queries the Store makes are understood (role tags and "in parents").
  */
-const STORAGE_KEY = 'ledger.mock.drive'
+// Bumped when the data model changes, so old demo data starts over from the seed
+const STORAGE_KEY = 'ledger.mock.drive.v2'
 const FOLDER_MIME = 'application/vnd.google-apps.folder'
 
 interface MockFile extends DriveFile {
@@ -24,7 +25,10 @@ function load(): MockFile[] {
   } catch {
     // Unreadable copy: start over from the seed.
   }
-  return seed()
+  // Stored right away, so ids in links (#/cards/<id>) survive a reload
+  const files = seed()
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(files))
+  return files
 }
 
 /** The Drive layout the Store would create, with every collection already filled in. */

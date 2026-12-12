@@ -1,32 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import type { Entry } from '../expenses/month-entries'
-import type { Bill } from '../expenses/types'
-import type { MonthRow } from '../expenses/useBills'
-import { cumulativeByDay, daysInMonth, openStatements, upcoming } from './overview-data'
+import type { StatementView } from '@/modules/cards/statements'
+import type { Bill } from '@/modules/expenses/types'
+import type { MonthRow } from '@/modules/expenses/useBills'
+import type { Account } from '@/modules/finance/types'
+import type { Entry } from '@/modules/transactions/month-entries'
+import { cumulativeByDay, daysInMonth, dueSoon, nextStatements } from './overview-data'
 
-const entry = (date: string, amount: number, undated = false): Entry => ({
+const entry = (date: string, amount: number, fields: Partial<Entry> = {}): Entry => ({
   key: `${date}-${amount}`,
+  kind: 'expense',
   date,
   description: '',
   origin: '',
-  category: '',
+  category: 'other',
   amount,
-  source: 'cards',
-  undated,
-})
-
-const bill = (id: string, category: Bill['category']): Bill => ({ id, name: id, category }) as Bill
-
-const row = (b: Bill, month: string, dueDate: string, status: MonthRow['status'], amount = 100): MonthRow => ({
-  bill: b,
-  month,
-  payment: undefined,
-  dueDate,
-  amount,
-  estimated: false,
-  status,
-  purchases: [],
-  charges: [],
+  ...fields,
 })
 
 describe('daysInMonth', () => {
@@ -38,39 +26,56 @@ describe('daysInMonth', () => {
 })
 
 describe('cumulativeByDay', () => {
-  it('adds up each day and skips undated and other months', () => {
+  it('adds up spending per day, minus refunds, skipping undated entries, income and other months', () => {
     const totals = cumulativeByDay(
-      [entry('2026-12-01', 100), entry('2026-12-03', 50), entry('2026-12-03', 25), entry('2026-12-01', 999, true), entry('2026-11-30', 7)],
+      [
+        entry('2026-12-01', 100),
+        entry('2026-12-03', 50),
+        entry('2026-12-03', 25),
+        entry('2026-12-04', 10, { kind: 'income', category: 'refund' }),
+        entry('2026-12-04', 5000, { kind: 'income', category: 'salary' }),
+        entry('2026-12-01', 999, { undated: true }),
+        entry('2026-11-30', 7),
+      ],
       '2026-12',
     )
     expect(totals).toHaveLength(31)
-    expect(totals.slice(0, 4)).toEqual([100, 100, 175, 175])
-    expect(totals.at(-1)).toBe(175)
+    expect(totals.slice(0, 4)).toEqual([100, 100, 175, 165])
+    expect(totals.at(-1)).toBe(165)
   })
 })
 
-describe('openStatements', () => {
-  const nubank = bill('nubank', 'creditCard')
-  const itau = bill('itau', 'creditCard')
-  const rent = bill('rent', 'rent')
-  const rows: Record<string, MonthRow[]> = {
-    '2026-11': [row(nubank, '2026-11', '2026-11-15', 'paid')],
-    '2026-12': [row(nubank, '2026-12', '2026-12-15', 'paid'), row(itau, '2026-12', '2026-12-22', 'pending'), row(rent, '2026-12', '2026-12-05', 'pending')],
-    '2027-01': [row(nubank, '2027-01', '2027-01-15', 'pending'), row(itau, '2027-01', '2027-01-22', 'pending')],
-  }
-  const monthRows = (m: string) => rows[m] ?? []
+const card = (id: string) => ({ id, name: id, type: 'creditCard', card: { dueDay: 15, closingDay: 8, lastDigits: '', limit: 0 } }) as Account
+const view = (c: Account, month: string, status: StatementView['status'], amount = 100) =>
+  ({ card: c, month, dueDate: `${month}-15`, status, amount }) as StatementView
 
-  it('takes each card’s first unpaid statement, earliest due first', () => {
-    expect(openStatements(monthRows, '2026-12').map((r) => [r.bill.id, r.dueDate])).toEqual([
-      ['itau', '2026-12-22'],
-      ['nubank', '2027-01-15'],
+describe('nextStatements', () => {
+  const nubank = card('nubank')
+  const itau = card('itau')
+  const statements: Record<string, StatementView> = {
+    'nubank 2026-12': view(nubank, '2026-12', 'overdue'),
+    'itau 2026-12': view(itau, '2026-12', 'paid'),
+  }
+  const statementOf = (c: Account, m: string) => statements[`${c.id} ${m}`] ?? view(c, m, 'open', 0)
+
+  it('takes the oldest unpaid statement, else the open one', () => {
+    // On 20/12 the open statement (closing on the 8th, due on the 15th) is January's
+    expect(nextStatements([itau, nubank], '2026-12-20', statementOf).map((s) => [s.card.id, s.month])).toEqual([
+      ['nubank', '2026-12'],
+      ['itau', '2027-01'],
     ])
   })
+})
 
-  it('lists unpaid rows due within the window, overdue included', () => {
-    const due = (days: number) => upcoming(monthRows, '2026-12-12', days).map((r) => `${r.bill.id} ${r.dueDate}`)
+describe('dueSoon', () => {
+  const rent = { id: 'rent', name: 'Aluguel' } as Bill
+  const row = (dueDate: string, status: MonthRow['status']): MonthRow => ({ bill: rent, month: dueDate.slice(0, 7), payment: undefined, dueDate, amount: 100, estimated: false, status })
+
+  it('lists unpaid bills and statements due within the window, overdue included', () => {
+    const due = (days: number) =>
+      dueSoon([row('2026-12-05', 'overdue'), row('2026-11-05', 'paid')], [view(card('nubank'), '2027-01', 'closed'), view(card('itau'), '2026-12', 'paid')], '2026-12-12', days).map((d) => d.name)
     // 30 days from 12/12 ends on 11/01
-    expect(due(30)).toEqual(['rent 2026-12-05', 'itau 2026-12-22'])
-    expect(due(40)).toEqual(['rent 2026-12-05', 'itau 2026-12-22', 'nubank 2027-01-15'])
+    expect(due(30)).toEqual(['Aluguel'])
+    expect(due(40)).toEqual(['Aluguel', 'Fatura nubank'])
   })
 })

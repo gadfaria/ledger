@@ -21,17 +21,20 @@ import { AccountsTable } from './AccountsTable'
 import { InvestmentsPanel } from './InvestmentsPanel'
 import { NetWorthChart } from './NetWorthChart'
 import { SummaryCards } from './SummaryCards'
+import { useTransactions } from '@/modules/transactions/useTransactions'
 import { accountLabel, type Account } from './types'
 import { useFinance } from './useFinance'
 
 export function FinanceScreen() {
   const finance = useFinance()
+  const tx = useTransactions()
   const { loading, groups, total, lastUpdate, institutions, history, series } = finance
   const [creating, setCreating] = useState(false)
   const [creatingInvestment, setCreatingInvestment] = useState(false)
   const [tab, setTab] = useState<'accounts' | 'active' | 'redeemed'>('accounts')
   const [editing, setEditing] = useState<Account | null>(null)
   const [deleting, setDeleting] = useState<Account | null>(null)
+  const deletingCount = deleting ? tx.transactions.filter((t) => t.accountId === deleting.id).length : 0
   const [selectedId, setSelectedId] = useState<string | null>(null)
 
   const accountCount = groups.reduce((n, g) => n + g.accounts.length, 0)
@@ -140,6 +143,7 @@ export function FinanceScreen() {
             <AlertDialogDescription>
               {deleting && `${deleting.institution} · ${accountLabel(deleting)}`} e todo o histórico de saldos dela
               deixam de contar no patrimônio.
+              {deletingCount > 0 && ` ${deletingCount === 1 ? 'O lançamento feito nela também é excluído.' : `Os ${deletingCount} lançamentos feitos nela também são excluídos.`}`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -148,8 +152,10 @@ export function FinanceScreen() {
               variant="destructive"
               onClick={async () => {
                 if (!deleting) return
+                // The account goes first: if the second write fails, its transactions are left over, not lost with the account still there
                 if (await finance.deleteAccount(deleting)) {
                   if (selectedId === deleting.id) setSelectedId(null)
+                  await tx.deleteForAccount(deleting.id)
                 }
                 setDeleting(null)
               }}

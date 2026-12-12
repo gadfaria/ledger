@@ -1,6 +1,5 @@
 import { useState } from 'react'
-import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, EllipsisVerticalIcon, FileUpIcon, PaperclipIcon, PlusIcon } from 'lucide-react'
-import { toast } from 'sonner'
+import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, EllipsisVerticalIcon, PaperclipIcon, PlusIcon } from 'lucide-react'
 import { PageBody } from '@/components/app-layout'
 import { SiteHeader } from '@/components/site-header'
 import {
@@ -25,19 +24,13 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { currentMonth, daysUntil, formatDate, formatMonth, formatMoney, shiftMonth, today } from '@/lib/format'
+import { categoryLabel } from '@/domain/categories'
+import { currentMonth, daysUntil, formatDate, formatMonth, formatMoney, shiftMonth } from '@/lib/format'
 import { BillFormDialog } from './BillFormDialog'
 import { BillHistoryDialog } from './BillHistoryDialog'
-import { CardExpenses } from './CardExpenses'
-import { CardFormDialog } from './CardFormDialog'
-import { CardsView } from './CardsView'
-import { ImportStatementDialog } from './ImportStatementDialog'
-import { MonthSummary } from './MonthSummary'
 import { PaymentDialog } from './PaymentDialog'
-import { PurchaseFormDialog } from './PurchaseFormDialog'
-import { BILL_CATEGORIES, BILL_STATUS_LABELS, billFrequency, cardLabel, firstStatementMonth, FREQUENCIES, isCard, PAYMENT_METHODS, type Bill, type BillStatus, type CardPurchase } from './types'
+import { BILL_STATUS_LABELS, billFrequency, FREQUENCIES, PAYMENT_METHODS, type Bill, type BillStatus } from './types'
 import { useBills, type MonthRow } from './useBills'
-import { useSubscriptions } from './useSubscriptions'
 
 type Confirm = { kind: 'end' | 'delete'; bill: Bill }
 
@@ -53,153 +46,56 @@ function StatusBadge({ status }: { status: BillStatus }) {
   return <Badge variant="secondary">{BILL_STATUS_LABELS.pending}</Badge>
 }
 
-/**
- * Contas and Cartões share this screen (month, dialogs): a card is a bill of category creditCard.
- */
-export function BillsScreen({ view = 'bills' }: { view?: 'bills' | 'cards' | 'summary' }) {
+/** Contas a pagar: the month's bills, with what was paid and what is still due. */
+export function BillsScreen() {
   const bills = useBills()
-  const subs = useSubscriptions()
-  const [cardDialog, setCardDialog] = useState<{ card?: Bill } | null>(null)
-  // null follows the default: the current month, or in Cartões each card's open statement
-  const [pickedMonth, setPickedMonth] = useState<string | null>(null)
+  const [month, setMonth] = useState(currentMonth())
   const [billDialog, setBillDialog] = useState<{ bill?: Bill } | null>(null)
   const [paymentRow, setPaymentRow] = useState<{ row: MonthRow; markPaid: boolean } | null>(null)
   const [historyBill, setHistoryBill] = useState<Bill | null>(null)
   const [confirm, setConfirm] = useState<Confirm | null>(null)
-  const [purchaseDialog, setPurchaseDialog] = useState<{ card: Bill; purchase?: CardPurchase } | null>(null)
-  const [deletingPurchase, setDeletingPurchase] = useState<CardPurchase | null>(null)
-  const [selectedCardId, setSelectedCardId] = useState<string | null>(null)
-  const [importDialog, setImportDialog] = useState<{ cardId?: string } | null>(null)
-
-  // The statement each card is taking purchases in today; cards close on different days
-  const openMonths = new Map(bills.bills.filter(isCard).map((card) => [card.id, firstStatementMonth(card, today())]))
-  const openStatements = view === 'cards' && pickedMonth === null
-  const month = pickedMonth ?? (openStatements ? ([...openMonths.values()].sort().at(-1) ?? currentMonth()) : currentMonth())
-  const rows = bills.monthRows(month, subs.all)
-  const cardRows = openStatements
-    ? [...new Set(openMonths.values())]
-        .flatMap((m) => bills.monthRows(m, subs.all).filter((row) => isCard(row.bill) && openMonths.get(row.bill.id) === m))
-        .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.bill.name.localeCompare(b.bill.name))
-    : rows.filter((row) => isCard(row.bill))
-  // The statement before each one shown, while it is still to pay
-  const unpaidStatements =
-    view === 'cards'
-      ? cardRows.flatMap((row) =>
-          bills.monthRows(shiftMonth(row.month, -1), subs.all).filter((prev) => prev.bill.id === row.bill.id && prev.status !== 'paid' && prev.amount > 0),
-        )
-      : []
-  // Card statements live in Cartões and Resumo, not in the bills list
-  const billRows = rows.filter((row) => !isCard(row.bill))
-  const selectedCard = view === 'cards' ? cardRows.find((row) => row.bill.id === selectedCardId) : undefined
-  const showsDefault = view === 'cards' ? openStatements : month === currentMonth()
-  const editBill = (bill: Bill) => (isCard(bill) ? setCardDialog({ card: bill }) : setBillDialog({ bill }))
+  const rows = bills.monthRows(month)
 
   return (
     <>
-      {selectedCard ? (
-        <SiteHeader title={[{ label: 'Cartões', href: '#/expenses/cards' }, { label: selectedCard.bill.name }]}>
-          <Button size="sm" variant="outline" onClick={() => setImportDialog({ cardId: selectedCard.bill.id })} aria-label="Importar fatura">
-            <FileUpIcon />
-            <span className="hidden sm:inline">Importar</span>
-          </Button>
-          <Button size="sm" onClick={() => setPurchaseDialog({ card: selectedCard.bill })}>
-            <PlusIcon />
-            <span className="hidden sm:inline">Nova compra</span>
-            <span className="sm:hidden">Nova</span>
-          </Button>
-        </SiteHeader>
-      ) : view === 'cards' ? (
-        <SiteHeader title="Cartões">
-          {bills.bills.some(isCard) && (
-            <Button size="sm" variant="outline" onClick={() => setImportDialog({})} disabled={bills.loading} aria-label="Importar fatura">
-              <FileUpIcon />
-              <span className="hidden sm:inline">Importar fatura</span>
-            </Button>
-          )}
-          <Button size="sm" onClick={() => setCardDialog({})} disabled={bills.loading}>
-            <PlusIcon />
-            <span className="hidden sm:inline">Novo cartão</span>
-            <span className="sm:hidden">Novo</span>
-          </Button>
-        </SiteHeader>
-      ) : view === 'summary' ? (
-        <SiteHeader title="Gastos do mês" />
-      ) : (
-        <SiteHeader title="Contas a pagar">
-          <Button size="sm" onClick={() => setBillDialog({})} disabled={bills.loading}>
-            <PlusIcon />
-            <span className="hidden sm:inline">Nova conta</span>
-            <span className="sm:hidden">Nova</span>
-          </Button>
-        </SiteHeader>
-      )}
+      <SiteHeader title="Contas a pagar">
+        <Button size="sm" onClick={() => setBillDialog({})} disabled={bills.loading}>
+          <PlusIcon />
+          <span className="hidden sm:inline">Nova conta</span>
+          <span className="sm:hidden">Nova</span>
+        </Button>
+      </SiteHeader>
 
       <PageBody>
         <div className="flex items-center gap-2 px-4 lg:px-6">
-          <Button variant="outline" size="icon" className="size-8" onClick={() => setPickedMonth(shiftMonth(month, -1))} aria-label="Mês anterior">
+          <Button variant="outline" size="icon" className="size-8" onClick={() => setMonth(shiftMonth(month, -1))} aria-label="Mês anterior">
             <ChevronLeftIcon />
           </Button>
-          <h2 className="min-w-40 text-center text-base font-medium first-letter:uppercase">{openStatements ? 'Faturas abertas' : formatMonth(month)}</h2>
-          <Button variant="outline" size="icon" className="size-8" onClick={() => setPickedMonth(shiftMonth(month, 1))} aria-label="Próximo mês">
+          <h2 className="min-w-40 text-center text-base font-medium first-letter:uppercase">{formatMonth(month)}</h2>
+          <Button variant="outline" size="icon" className="size-8" onClick={() => setMonth(shiftMonth(month, 1))} aria-label="Próximo mês">
             <ChevronRightIcon />
           </Button>
-          {!showsDefault && (
-            <Button variant="ghost" size="sm" onClick={() => setPickedMonth(null)}>
-              {view === 'cards' ? 'Fatura atual' : 'Mês atual'}
+          {month !== currentMonth() && (
+            <Button variant="ghost" size="sm" onClick={() => setMonth(currentMonth())}>
+              Mês atual
             </Button>
           )}
         </div>
 
-        {selectedCard ? (
-          <CardExpenses
-            row={selectedCard}
-            onBack={() => setSelectedCardId(null)}
-            onAdd={() => setPurchaseDialog({ card: selectedCard.bill })}
-            onEdit={(purchase) => setPurchaseDialog({ card: selectedCard.bill, purchase })}
-          />
-        ) : view === 'cards' ? (
-          <CardsView
-            loading={bills.loading || subs.loading}
-            rows={cardRows}
-            subscriptions={subs.active}
-            onAdd={() => setCardDialog({})}
-            unpaid={unpaidStatements}
+        <SummaryCards loading={bills.loading} rows={rows} />
+
+        <div className="px-4 lg:px-6">
+          <BillsTable
+            loading={bills.loading}
+            rows={rows}
+            hasBills={bills.bills.length > 0}
             onPay={(row) => setPaymentRow({ row, markPaid: true })}
             onEnter={(row) => setPaymentRow({ row, markPaid: false })}
             onUndo={(row) => row.payment && bills.undoPayment(row.payment)}
             onHistory={(row) => setHistoryBill(row.bill)}
-            onEdit={(row) => editBill(row.bill)}
-            onAddPurchase={(row) => setPurchaseDialog({ card: row.bill })}
-            onImport={(row) => setImportDialog({ cardId: row.bill.id })}
-            onSelect={(row) => setSelectedCardId(row.bill.id)}
+            onEdit={(row) => setBillDialog({ bill: row.bill })}
           />
-        ) : view === 'summary' ? (
-          <MonthSummary
-            loading={bills.loading || subs.loading}
-            monthRows={(m) => bills.monthRows(m, subs.all)}
-            bills={bills.bills}
-            purchases={bills.purchases}
-            subscriptions={subs.all}
-            month={month}
-          />
-        ) : (
-          <>
-            <SummaryCards loading={bills.loading} rows={billRows} />
-
-            <div className="px-4 lg:px-6">
-              <BillsTable
-                loading={bills.loading}
-                rows={billRows}
-                hasBills={bills.bills.some((bill) => !isCard(bill))}
-                onPay={(row) => setPaymentRow({ row, markPaid: true })}
-                onEnter={(row) => setPaymentRow({ row, markPaid: false })}
-                onUndo={(row) => row.payment && bills.undoPayment(row.payment)}
-                onHistory={(row) => setHistoryBill(row.bill)}
-                onEdit={(row) => editBill(row.bill)}
-              />
-            </div>
-          </>
-        )}
+        </div>
       </PageBody>
 
       <BillFormDialog
@@ -208,43 +104,6 @@ export function BillsScreen({ view = 'bills' }: { view?: 'bills' | 'cards' | 'su
         bill={billDialog?.bill}
         onSubmit={(input, paid) => bills.saveBill(input, billDialog?.bill, paid)}
         onDelete={(bill) => setConfirm({ kind: 'delete', bill })}
-      />
-      <CardFormDialog
-        open={cardDialog !== null && confirm === null}
-        onOpenChange={(open) => !open && setCardDialog(null)}
-        card={cardDialog?.card}
-        onSubmit={(input) => bills.saveBill(input, cardDialog?.card)}
-        onDelete={(card) => setConfirm({ kind: 'delete', bill: card })}
-      />
-      <PurchaseFormDialog
-        open={purchaseDialog !== null && deletingPurchase === null}
-        onOpenChange={(open) => !open && setPurchaseDialog(null)}
-        card={purchaseDialog?.card}
-        purchase={purchaseDialog?.purchase}
-        onSubmit={(input) => bills.savePurchase(input, purchaseDialog?.purchase)}
-        onDelete={setDeletingPurchase}
-      />
-      <ImportStatementDialog
-        open={importDialog !== null}
-        onOpenChange={(open) => !open && setImportDialog(null)}
-        cards={bills.bills.filter(isCard)}
-        cardId={importDialog?.cardId}
-        purchases={bills.purchases}
-        subscriptions={subs.all}
-        onImport={async (card, statementMonth, inputs, amount) => {
-          const ok = await bills.importStatement(card, statementMonth, inputs, amount)
-          if (ok) {
-            toast.success(
-              inputs.length
-                ? `${inputs.length} ${inputs.length === 1 ? 'compra importada' : 'compras importadas'}`
-                : 'Fatura atualizada',
-              { description: `${card.name} · fatura de ${formatMonth(statementMonth, true)}` },
-            )
-            setSelectedCardId(card.id)
-            setPickedMonth(statementMonth)
-          }
-          return ok
-        }}
       />
       <PaymentDialog
         row={paymentRow?.row ?? null}
@@ -259,14 +118,14 @@ export function BillsScreen({ view = 'bills' }: { view?: 'bills' | 'cards' | 'su
         onClose={() => setHistoryBill(null)}
         onEdit={(bill) => {
           setHistoryBill(null)
-          editBill(bill)
+          setBillDialog({ bill })
         }}
         onEnd={(bill) => setConfirm({ kind: 'end', bill })}
       />
       <AlertDialog open={confirm !== null} onOpenChange={(open) => !open && setConfirm(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{confirm?.kind === 'end' ? `Encerrar ${confirm.bill.name}?` : confirm && isCard(confirm.bill) ? 'Excluir cartão?' : 'Excluir conta?'}</AlertDialogTitle>
+            <AlertDialogTitle>{confirm?.kind === 'end' ? `Encerrar ${confirm.bill.name}?` : 'Excluir conta?'}</AlertDialogTitle>
             <AlertDialogDescription>
               {confirm?.kind === 'end'
                 ? `Ela deixa de aparecer depois de ${formatMonth(month)}. O histórico continua guardado.`
@@ -279,34 +138,11 @@ export function BillsScreen({ view = 'bills' }: { view?: 'bills' | 'cards' | 'su
               variant={confirm?.kind === 'delete' ? 'destructive' : 'default'}
               onClick={async () => {
                 if (confirm?.kind === 'end' && (await bills.endBill(confirm.bill, month))) setHistoryBill(null)
-                if (confirm?.kind === 'delete' && (await bills.deleteBill(confirm.bill))) {
-                  setBillDialog(null)
-                  setCardDialog(null)
-                }
+                if (confirm?.kind === 'delete' && (await bills.deleteBill(confirm.bill))) setBillDialog(null)
                 setConfirm(null)
               }}
             >
               {confirm?.kind === 'end' ? 'Encerrar' : 'Excluir'}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-      <AlertDialog open={deletingPurchase !== null} onOpenChange={(open) => !open && setDeletingPurchase(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Excluir compra?</AlertDialogTitle>
-            <AlertDialogDescription>{deletingPurchase?.description} sai de todas as faturas em que aparece.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Voltar</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={async () => {
-                if (deletingPurchase && (await bills.deletePurchase(deletingPurchase))) setPurchaseDialog(null)
-                setDeletingPurchase(null)
-              }}
-            >
-              Excluir
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -466,7 +302,7 @@ function BillsTable({
                   <div className="flex flex-col">
                     <span className="truncate font-medium">{row.bill.name}</span>
                     <span className="truncate text-xs text-muted-foreground">
-                      {(isCard(row.bill) && cardLabel(row.bill)) || BILL_CATEGORIES[row.bill.category]} · {PAYMENT_METHODS[row.bill.paymentMethod]}
+                      {categoryLabel(row.bill.category)} · {PAYMENT_METHODS[row.bill.paymentMethod]}
                       {billFrequency(row.bill) !== 'monthly' && ` · ${FREQUENCIES[billFrequency(row.bill)].label.toLowerCase()}`}
                     </span>
                   </div>
@@ -510,7 +346,7 @@ function BillsTable({
                         )}
                         <DropdownMenuItem onSelect={() => onHistory(row)}>Ver histórico</DropdownMenuItem>
                         <DropdownMenuSeparator />
-                        <DropdownMenuItem onSelect={() => onEdit(row)}>{isCard(row.bill) ? 'Editar cartão' : 'Editar conta'}</DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => onEdit(row)}>Editar conta</DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </div>

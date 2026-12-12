@@ -3,7 +3,8 @@ import { Button } from '@/components/ui/button'
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { formatDate, formatMonth, formatMoney } from '@/lib/format'
-import { BILL_CATEGORIES, billFrequency, PAYMENT_METHODS, scheduleLabel, type Bill } from './types'
+import { categoryLabel } from '@/domain/categories'
+import { billFrequency, PAYMENT_METHODS, scheduleLabel, type Bill } from './types'
 import type { HistoryPoint } from './useBills'
 
 const chartConfig = {
@@ -35,7 +36,7 @@ export function BillHistoryDialog({ bill, history, onClose, onEdit, onEnd }: Bil
           <div className="flex flex-col gap-6">
             <DialogHeader>
               <DialogDescription>
-                {BILL_CATEGORIES[bill.category]} · {PAYMENT_METHODS[bill.paymentMethod]} · {scheduleLabel(bill)}
+                {categoryLabel(bill.category)} · {PAYMENT_METHODS[bill.paymentMethod]} · {scheduleLabel(bill)}
               </DialogDescription>
               <DialogTitle>{bill.name}</DialogTitle>
             </DialogHeader>

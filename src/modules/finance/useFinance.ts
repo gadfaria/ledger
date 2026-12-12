@@ -3,11 +3,12 @@ import { newSyncable, touch } from '@/domain/merge'
 import { useCollection } from '@/storage/useCollection'
 import { today } from '@/lib/format'
 import type { Syncable } from '@/domain/types'
-import type { Account, AccountType, BalanceEntry, FinanceData, Investment } from './types'
+import { isCard, type Account, type AccountType, type BalanceEntry, type CardDetails, type FinanceData, type Investment } from './types'
 
 const EMPTY: FinanceData = { accounts: [], balances: [], investments: [] }
 
 export type InvestmentInput = Omit<Investment, keyof Syncable | 'redeemedAt' | 'redeemedAmount'>
+export type CardInput = { institution: string; name: string; card: CardDetails }
 
 interface AccountSummary {
   account: Account
@@ -78,7 +79,12 @@ export function useFinance() {
   const { data, loading, save } = useCollection('finance', EMPTY)
 
   const derived = useMemo(() => {
-    const accounts = (data?.accounts ?? []).filter((a) => !a.deleted)
+    const live = (data?.accounts ?? []).filter((a) => !a.deleted)
+    // Cards have no balances: net worth and the accounts table leave them out
+    const accounts = live.filter((a) => !isCard(a))
+    const cards = live
+      .filter(isCard)
+      .sort((a, b) => (a.card?.dueDay ?? 0) - (b.card?.dueDay ?? 0) || a.name.localeCompare(b.name))
     const history = new Map<string, BalanceEntry[]>()
     for (const entry of data?.balances ?? []) {
       if (entry.deleted) continue
@@ -104,6 +110,8 @@ export function useFinance() {
 
     const latestEntries = accounts.map((a) => history.get(a.id)?.[0]).filter((e) => e !== undefined)
     return {
+      accounts,
+      cards,
       groups: sortedGroups,
       total: latestEntries.reduce((sum, e) => sum + e.amount, 0),
       lastUpdate: latestEntries.map((e) => e.date).sort().at(-1),
@@ -149,6 +157,12 @@ export function useFinance() {
     [save, derived.history],
   )
 
+  const saveCard = useCallback(
+    (input: CardInput, existing?: Account) =>
+      save({ accounts: [existing ? touch(existing, input) : { ...newSyncable(), ...input, type: 'creditCard' }] }),
+    [save],
+  )
+
   const saveInvestment = useCallback(
     (input: InvestmentInput, existing?: Investment) =>
       save({
@@ -178,6 +192,7 @@ export function useFinance() {
     addBalance,
     deleteBalance,
     deleteAccount,
+    saveCard,
     saveInvestment,
     redeemInvestment,
     deleteInvestment,

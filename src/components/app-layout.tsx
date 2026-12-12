@@ -19,7 +19,7 @@ import { setValuesHidden, useValuesHidden } from "@/lib/privacy"
 import { cn } from "@/lib/utils"
 import { NAV } from "@/modules"
 
-/** `activeHref` is the nav entry for the current route, e.g. "#/expenses/cards". */
+/** `activeHref` is the nav entry for the current route, e.g. "#/expenses/subscriptions". */
 export function AppLayout({ activeHref, children }: { activeHref: string; children: React.ReactNode }) {
   return (
     <SearchProvider>

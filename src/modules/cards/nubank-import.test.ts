@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { Subscription } from './subscription-types'
-import type { Bill, CardPurchase } from './types'
+import type { Subscription } from '@/modules/expenses/subscription-types'
+import type { Transaction } from '@/modules/transactions/types'
 import {
   findDuplicates,
   guessStatementMonth,
@@ -22,7 +22,20 @@ const CSV = `date,title,amount
 `
 
 const syncable = { createdAt: '', updatedAt: '2026-01-01T00:00:00Z', deleted: false }
-const card = { dueDay: 15, card: { bank: 'Nubank', lastDigits: '', limit: 0, closingDay: 8 } } as Pick<Bill, 'dueDay' | 'card'>
+const tx = (fields: Partial<Transaction>): Transaction => ({
+  ...syncable,
+  id: 'x',
+  kind: 'expense',
+  amount: 0,
+  date: '',
+  description: '',
+  category: 'other',
+  accountId: 'card',
+  statementMonth: '2027-01',
+  notes: '',
+  ...fields,
+})
+const card = { dueDay: 15, closingDay: 8 }
 
 describe('parseNubankCsv', () => {
   const { rows, errors } = parseNubankCsv(CSV)
@@ -73,15 +86,14 @@ describe('suggestCategory', () => {
     const none = new Map()
     expect(suggestCategory('Mercado Livre', none)).toBe('shopping')
     expect(suggestCategory('Pão de Açúcar', none)).toBe('groceries')
-    expect(suggestCategory('Uber *Trip', none)).toBe('transport')
-    expect(suggestCategory('Posto Ipiranga', none)).toBe('car')
+    expect(suggestCategory('Uber *Trip', none)).toBe('rides')
+    expect(suggestCategory('Posto Ipiranga', none)).toBe('fuel')
+    expect(suggestCategory('Netflix.Com', none)).toBe('streaming')
     expect(suggestCategory('Loja Qualquer', none)).toBe('other')
   })
 
   it('prefers the category used before for the same merchant', () => {
-    const learned = learnCategories([
-      { ...syncable, id: '1', cardId: 'c', description: 'Uber *Trip', category: 'car', amount: 1, date: '', installments: 1, firstMonth: '' },
-    ])
+    const learned = learnCategories([tx({ id: '1', description: 'Uber *Trip', category: 'car' })])
     expect(suggestCategory('Uber *Trip Help', learned)).toBe('car')
   })
 })
@@ -90,17 +102,22 @@ describe('installments and duplicates', () => {
   const { rows } = parseNubankCsv(CSV)
 
   it('rebuilds an installment purchase from "Parcela k/n"', () => {
-    expect(toPurchase(rows[1], 'card', '2027-01', 'shopping')).toMatchObject({ amount: 39900, installments: 3, firstMonth: '2026-12' })
+    expect(toPurchase(rows[1], 'card', '2027-01', 'shopping')).toMatchObject({ kind: 'expense', amount: 39900, count: 3, firstStatement: '2026-12' })
   })
 
-  it('finds purchases already registered, once each', () => {
-    const existing: CardPurchase[] = [
-      { ...syncable, id: 'a', cardId: 'card', description: 'Mercado Livre', category: 'shopping', amount: 39900, date: '2026-11-20', installments: 3, firstMonth: '2026-12' },
-      { ...syncable, id: 'b', cardId: 'card', description: 'Pao de Acucar', amount: 48732, date: '2026-12-02', installments: 1, firstMonth: '2027-01' },
-      { ...syncable, id: 'c', cardId: 'other', description: 'Restaurante', amount: 8640, date: '2026-12-07', installments: 1, firstMonth: '2027-01' },
+  it('turns credits into money in', () => {
+    expect(toPurchase(rows[3], 'card', '2027-01', 'refund')).toMatchObject({ kind: 'income', amount: 1250, count: 1 })
+  })
+
+  it('finds transactions already in the statement, once each', () => {
+    const existing = [
+      tx({ id: 'a', description: 'Mercado Livre', amount: 13300, date: '2026-12-20', installment: { number: 2, count: 3, groupId: 'g', purchaseDate: '2026-11-20' } }),
+      tx({ id: 'b', description: 'Pao de Acucar', amount: 48732, date: '2026-12-02' }),
+      tx({ id: 'c', description: 'Restaurante', amount: 8640, date: '2026-12-07', accountId: 'other' }),
+      tx({ id: 'd', description: 'Estorno Uber', amount: 1250, date: '2026-12-06', kind: 'income' }),
     ]
     const twice = [...rows, { ...rows[0], line: 99 }]
-    expect([...findDuplicates(twice, existing, 'card', '2027-01')].sort((a, b) => a - b)).toEqual([2, 3])
+    expect([...findDuplicates(twice, existing, 'card', '2027-01')].sort((a, b) => a - b)).toEqual([2, 3, 5])
   })
 })
 

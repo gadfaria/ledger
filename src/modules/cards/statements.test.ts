@@ -1,0 +1,94 @@
+import { describe, expect, it } from 'vitest'
+import type { Account } from '@/modules/finance/types'
+import type { Statement, Transaction } from '@/modules/transactions/types'
+import { buildStatement, closingDate, firstStatementMonth, splitPurchase, statementSpendMonth } from './statements'
+
+const days = (dueDay: number, closingDay: number) => ({ dueDay, closingDay })
+
+describe('firstStatementMonth', () => {
+  it('moves a purchase on the closing day to the next statement', () => {
+    expect(firstStatementMonth(days(10, 3), '2026-11-02')).toBe('2026-11')
+    expect(firstStatementMonth(days(10, 3), '2026-11-03')).toBe('2026-12')
+  })
+
+  it('is due the month after closing when the due day comes first', () => {
+    expect(firstStatementMonth(days(5, 28), '2026-11-15')).toBe('2026-12')
+    expect(firstStatementMonth(days(5, 28), '2026-12-28')).toBe('2027-02')
+  })
+
+  it('counts from the due day without a closing day', () => {
+    expect(firstStatementMonth(days(10, 0), '2026-11-09')).toBe('2026-11')
+    expect(firstStatementMonth(days(10, 0), '2026-11-10')).toBe('2026-12')
+  })
+})
+
+describe('closingDate and statementSpendMonth', () => {
+  it('closes in the due month or the one before', () => {
+    expect(closingDate(days(15, 8), '2027-01')).toBe('2027-01-08')
+    expect(closingDate(days(5, 28), '2027-01')).toBe('2026-12-28')
+  })
+
+  it('puts the spending in the month most of the days fall in', () => {
+    // Closes on the 8th: the statement covers 08/12 to 07/01, mostly December
+    expect(statementSpendMonth(days(15, 8), '2027-01')).toBe('2026-12')
+    // Closes on the 28th: covers 28/11 to 27/12, mostly December
+    expect(statementSpendMonth(days(5, 28), '2027-01')).toBe('2026-12')
+  })
+})
+
+describe('splitPurchase', () => {
+  const input = {
+    kind: 'expense' as const,
+    description: 'TV',
+    category: 'home' as const,
+    accountId: 'card',
+    amount: 1000,
+    date: '2026-01-31',
+    count: 3,
+    firstStatement: '2026-02',
+    notes: '',
+  }
+
+  it('makes one transaction per installment, the first with the leftover cents', () => {
+    const parts = splitPurchase(input, 'g')
+    expect(parts.map((p) => p.amount)).toEqual([334, 333, 333])
+    expect(parts.map((p) => p.statementMonth)).toEqual(['2026-02', '2026-03', '2026-04'])
+    expect(parts.map((p) => p.installment?.number)).toEqual([1, 2, 3])
+  })
+
+  it('dates each installment in its month, clamped to short months', () => {
+    expect(splitPurchase(input, 'g').map((p) => p.date)).toEqual(['2026-01-31', '2026-02-28', '2026-03-31'])
+  })
+
+  it('has no installment info when paid in full', () => {
+    expect(splitPurchase({ ...input, count: 1 }, 'g')[0].installment).toBeUndefined()
+  })
+})
+
+describe('buildStatement', () => {
+  const card = { id: 'card', type: 'creditCard', card: { dueDay: 15, closingDay: 8, lastDigits: '', limit: 0 } } as Account
+  const tx = (amount: number, kind: Transaction['kind'] = 'expense', statementMonth = '2027-01') =>
+    ({ id: `${amount}`, kind, amount, date: '2026-12-10', description: '', category: 'other', accountId: 'card', statementMonth, notes: '', updatedAt: '' }) as Transaction
+  const transactions = [tx(10000), tx(2500), tx(500, 'income'), tx(9999, 'expense', '2027-02')]
+
+  it('adds up purchases minus credits in that statement', () => {
+    const s = buildStatement(card, '2027-01', transactions, [], [], '2026-12-20')
+    expect(s.itemized).toBe(12000)
+    expect(s.amount).toBe(12000)
+    expect(s.status).toBe('open')
+  })
+
+  it('uses the entered total and reports what is not itemized', () => {
+    const record = { cardId: 'card', month: '2027-01', amount: 15000, paidAt: '', updatedAt: '1' } as Statement
+    const s = buildStatement(card, '2027-01', transactions, [record], [], '2027-01-10')
+    expect(s.amount).toBe(15000)
+    expect(s.unitemized).toBe(3000)
+    expect(s.status).toBe('closed')
+  })
+
+  it('is overdue after the due date until paid', () => {
+    expect(buildStatement(card, '2027-01', [], [], [], '2027-01-16').status).toBe('overdue')
+    const paid = { cardId: 'card', month: '2027-01', amount: 0, paidAt: '2027-01-15', updatedAt: '1' } as Statement
+    expect(buildStatement(card, '2027-01', [], [paid], [], '2027-01-16').status).toBe('paid')
+  })
+})

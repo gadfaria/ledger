@@ -4,46 +4,24 @@ import type { Attachment, Syncable } from '@/domain/types'
 import { dayOfMonth, shiftMonth, today } from '@/lib/format'
 import { useAttachments } from '@/storage/useAttachments'
 import { useCollection } from '@/storage/useCollection'
-import type { Subscription } from './subscription-types'
-import { billFrequency, chargesIn, FREQUENCIES, installmentIn, isDueIn, type Bill, type BillPayment, type BillsData, type BillStatus, type CardPurchase } from './types'
+import { billFrequency, FREQUENCIES, isDueIn, type Bill, type BillPayment, type BillsData, type BillStatus } from './types'
 
-const EMPTY: BillsData = { bills: [], payments: [], purchases: [] }
+const EMPTY: BillsData = { bills: [], payments: [] }
 
 export type BillInput = Omit<Bill, keyof Syncable>
 export type PaymentInput = Pick<BillPayment, 'amount' | 'dueDate' | 'paidAt' | 'notes'>
-export type PurchaseInput = Omit<CardPurchase, keyof Syncable>
-
-/** A card purchase as it stands in one statement. */
-export interface PurchaseRow {
-  purchase: CardPurchase
-  /** Which installment this is, from 1 */
-  number: number
-  /** This statement's share, in cents */
-  amount: number
-}
-
-/** A subscription charged in one statement. */
-export interface SubscriptionCharge {
-  subscription: Subscription
-  /** YYYY-MM-DD */
-  date: string
-}
 
 /** A bill as it stands in one month. */
 export interface MonthRow {
   bill: Bill
-  /** YYYY-MM the row belongs to (on cards, the month the statement is due) */
+  /** YYYY-MM the row belongs to */
   month: string
   payment: BillPayment | undefined
   dueDate: string
-  /** The real amount when entered, otherwise the estimate, or the card's purchases and subscriptions if they add up to more */
+  /** The real amount when entered, otherwise the estimate */
   amount: number
   estimated: boolean
   status: BillStatus
-  /** On cards, the purchases in this month's statement */
-  purchases: PurchaseRow[]
-  /** On cards, the subscriptions charged in this month's statement */
-  charges: SubscriptionCharge[]
 }
 
 export interface HistoryPoint {
@@ -68,7 +46,6 @@ export function useBills() {
     () => ({
       bills: (data?.bills ?? []).filter((b) => !b.deleted).sort((a, b) => a.dueDay - b.dueDay || a.name.localeCompare(b.name)),
       payments: (data?.payments ?? []).filter((p) => !p.deleted),
-      purchases: (data?.purchases ?? []).filter((p) => !p.deleted).sort((a, b) => b.date.localeCompare(a.date)),
     }),
     [data],
   )
@@ -81,20 +58,9 @@ export function useBills() {
     [live],
   )
 
-  const purchasesIn = useCallback(
-    (cardId: string, month: string): PurchaseRow[] =>
-      live.purchases
-        .filter((p) => p.cardId === cardId)
-        .flatMap((purchase) => {
-          const installment = installmentIn(purchase, month)
-          return installment ? [{ purchase, ...installment }] : []
-        }),
-    [live],
-  )
-
-  /** Every bill that applies to `month`, with its amount and status. Cards count the `subscriptions` charged to them. */
+  /** Every bill that applies to `month`, with its amount and status. */
   const monthRows = useCallback(
-    (month: string, subscriptions: Subscription[] = []): MonthRow[] => {
+    (month: string): MonthRow[] => {
       const now = today()
       return live.bills
         .filter((bill) => isDueIn(bill, month))
@@ -102,26 +68,19 @@ export function useBills() {
           const payment = paymentFor(bill.id, month)
           const dueDate = payment?.dueDate || dayOfMonth(month, bill.dueDay)
           const status: BillStatus = payment?.paidAt ? 'paid' : dueDate < now ? 'overdue' : 'pending'
-          const purchases = purchasesIn(bill.id, month)
-          const charges = subscriptions
-            .filter((subscription) => subscription.cardId === bill.id)
-            .flatMap((subscription) => chargesIn(subscription, bill, month).map((date) => ({ subscription, date })))
-          const charged = [...purchases.map((p) => p.amount), ...charges.map((c) => c.subscription.amount)].reduce((sum, amount) => sum + amount, 0)
           return {
             bill,
             month,
             payment,
             dueDate,
-            amount: payment ? payment.amount : Math.max(bill.estimate, charged),
+            amount: payment ? payment.amount : bill.estimate,
             estimated: !payment,
             status,
-            purchases,
-            charges,
           }
         })
         .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.bill.name.localeCompare(b.bill.name))
     },
-    [live, paymentFor, purchasesIn],
+    [live, paymentFor],
   )
 
   /**
@@ -172,7 +131,6 @@ export function useBills() {
       const ok = await save({
         bills: [touch(bill, { deleted: true })],
         payments: payments.map((p) => touch(p, { deleted: true })),
-        purchases: live.purchases.filter((p) => p.cardId === bill.id).map((p) => touch(p, { deleted: true })),
       })
       if (ok) await attachments.trash(payments.flatMap((p) => p.attachments))
       return ok
@@ -203,45 +161,5 @@ export function useBills() {
     [save],
   )
 
-  const savePurchase = useCallback(
-    (input: PurchaseInput, existing?: CardPurchase) =>
-      save({ purchases: [existing ? touch(existing, input) : { ...newSyncable(), ...input }] }),
-    [save],
-  )
-
-  const deletePurchase = useCallback(
-    (purchase: CardPurchase) => save({ purchases: [touch(purchase, { deleted: true })] }),
-    [save],
-  )
-
-  /**
-   * Saves the purchases of an imported statement in one write. With `amount`, also sets the
-   * statement's real amount, keeping whether it was paid, its notes and its files.
-   */
-  const importStatement = useCallback(
-    (card: Bill, month: string, inputs: PurchaseInput[], amount: number | null) => {
-      const existing = paymentFor(card.id, month)
-      const payments: BillPayment[] =
-        amount === null
-          ? []
-          : [
-              existing
-                ? touch(existing, { amount })
-                : {
-                    ...newSyncable(),
-                    billId: card.id,
-                    month,
-                    amount,
-                    dueDate: dayOfMonth(month, card.dueDay),
-                    paidAt: '',
-                    notes: '',
-                    attachments: [],
-                  },
-            ]
-      return save({ purchases: inputs.map((input) => ({ ...newSyncable(), ...input })), payments })
-    },
-    [save, paymentFor],
-  )
-
-  return { loading, bills: live.bills, purchases: live.purchases, monthRows, history, saveBill, endBill, deleteBill, savePayment, undoPayment, savePurchase, deletePurchase, importStatement }
+  return { loading, bills: live.bills, monthRows, history, saveBill, endBill, deleteBill, savePayment, undoPayment }
 }
