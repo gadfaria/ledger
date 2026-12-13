@@ -2,7 +2,7 @@ import { addDays, shiftMonth } from '@/lib/format'
 import { firstStatementMonth, type StatementView } from '@/modules/cards/statements'
 import type { Account } from '@/modules/finance/types'
 import { linkKey, RECURRING_HREF, type Occurrence } from '@/modules/recurring/types'
-import type { Entry } from '@/modules/transactions/month-entries'
+import { totals, type Entry } from '@/modules/transactions/month-entries'
 
 /** Days in a YYYY-MM month. */
 export function daysInMonth(month: string): number {
@@ -73,4 +73,11 @@ export function dueSoon(occurrences: Occurrence[], statements: StatementView[], 
       estimated: s.status === 'open',
     }))
   return [...bills, ...cards].filter((d) => d.dueDate <= until).sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.name.localeCompare(b.name))
+}
+
+/** Money in minus money out in a month: up to today, and with everything still scheduled. */
+export function monthBalance(entries: Entry[], todayIso: string): { soFar: number; forecast: number } {
+  const balance = ({ spent, received }: { spent: number; received: number }) => received - spent
+  // Undated entries (the part of a statement with no transactions) already happened
+  return { soFar: balance(totals(entries.filter((e) => e.undated || e.date <= todayIso))), forecast: balance(totals(entries)) }
 }

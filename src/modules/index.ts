@@ -25,5 +25,8 @@ export interface AppModule {
  */
 export const MODULES: AppModule[] = [overview, transactions, cards, recurring, finance]
 
+/** Collection files that aren't a module's own, by the name backups show for them. */
+export const COLLECTION_NAMES: Record<string, string> = { budgets: 'Orçamento' }
+
 /** The top bar's entries, in module order. */
 export const NAV: { label: string; href: string }[] = MODULES.map((m) => ({ label: m.name, href: `#/${m.id}` }))

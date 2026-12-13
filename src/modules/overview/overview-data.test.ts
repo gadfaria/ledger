@@ -3,7 +3,7 @@ import type { StatementView } from '@/modules/cards/statements'
 import type { Account } from '@/modules/finance/types'
 import type { Occurrence, Recurring } from '@/modules/recurring/types'
 import type { Entry } from '@/modules/transactions/month-entries'
-import { cumulativeByDay, daysInMonth, dueSoon, nextStatements } from './overview-data'
+import { cumulativeByDay, daysInMonth, dueSoon, monthBalance, nextStatements } from './overview-data'
 
 const entry = (date: string, amount: number, fields: Partial<Entry> = {}): Entry => ({
   key: `${date}-${amount}`,
@@ -78,5 +78,18 @@ describe('dueSoon', () => {
     // 30 days from 12/12 ends on 11/01
     expect(due(30)).toEqual(['Aluguel'])
     expect(due(40)).toEqual(['Aluguel', 'Fatura nubank'])
+  })
+})
+
+describe('monthBalance', () => {
+  it('counts what happened up to today, and what is still scheduled for the forecast', () => {
+    const entries = [
+      entry('2026-12-05', 1_000_000, { kind: 'income', category: 'salary' }),
+      entry('2026-12-03', 200_000),
+      entry('2026-12-04', 5_000, { kind: 'income', category: 'refund' }),
+      entry('2026-12-01', 30_000, { undated: true }),
+      entry('2026-12-20', 300_000),
+    ]
+    expect(monthBalance(entries, '2026-12-12')).toEqual({ soFar: 775_000, forecast: 475_000 })
   })
 })

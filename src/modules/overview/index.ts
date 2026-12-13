@@ -1,10 +1,10 @@
 import { lazy } from 'react'
-import { LayoutDashboardIcon } from 'lucide-react'
+import { HouseIcon } from 'lucide-react'
 import type { AppModule } from '..'
 
 export const overview: AppModule = {
   id: 'overview',
-  name: 'Visão geral',
-  icon: LayoutDashboardIcon,
+  name: 'Início',
+  icon: HouseIcon,
   Screen: lazy(() => import('./OverviewScreen').then((m) => ({ default: m.OverviewScreen }))),
 }

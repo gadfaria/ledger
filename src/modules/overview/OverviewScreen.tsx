@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { Line, LineChart, CartesianGrid, XAxis, YAxis, ReferenceLine } from 'recharts'
 import { PageBody } from '@/components/app-layout'
 import { SiteHeader } from '@/components/site-header'
@@ -8,7 +8,7 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart'
 import { Skeleton } from '@/components/ui/skeleton'
 import { categoryLabel } from '@/domain/categories'
-import { daysAgo, daysUntil, formatDate, formatMoney, formatMonth, shiftMonth, today } from '@/lib/format'
+import { daysAgo, daysUntil, formatDate, formatMoney, formatMonth, formatSignedMoney, shiftMonth, today } from '@/lib/format'
 import { useValuesHidden } from '@/lib/privacy'
 import { cn } from '@/lib/utils'
 import { buildStatement, type StatementView } from '@/modules/cards/statements'
@@ -16,9 +16,12 @@ import { accountName, cardLabel, type Account } from '@/modules/finance/types'
 import { useFinance, valueAt } from '@/modules/finance/useFinance'
 import { occurrencesIn, RECURRING_HREF } from '@/modules/recurring/types'
 import { useRecurring } from '@/modules/recurring/useRecurring'
+import { budgetLines, budgetTotals, spentByCategory, type BudgetLine } from '@/modules/transactions/budget'
+import { BudgetDialog } from '@/modules/transactions/BudgetDialog'
 import { monthEntries, statementsAround } from '@/modules/transactions/month-entries'
+import { useBudgets } from '@/modules/transactions/useBudgets'
 import { useTransactions } from '@/modules/transactions/useTransactions'
-import { cumulativeByDay, dueSoon as dueWithin, nextStatements, type Due } from './overview-data'
+import { cumulativeByDay, dueSoon as dueWithin, monthBalance, nextStatements, type Due } from './overview-data'
 
 /** Category colors for the statement breakdown; the last one is "the rest". */
 const SLICE_COLORS = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5)']
@@ -36,7 +39,9 @@ export function OverviewScreen() {
   const finance = useFinance()
   const tx = useTransactions()
   const recurring = useRecurring()
-  const loading = finance.loading || tx.loading || recurring.loading
+  const budgets = useBudgets()
+  const loading = finance.loading || tx.loading || recurring.loading || budgets.loading
+  const [editingBudget, setEditingBudget] = useState(false)
 
   const now = today()
   const month = now.slice(0, 7)
@@ -57,7 +62,8 @@ export function OverviewScreen() {
         recurring: recurring.all,
         statements: statementsAround(finance.cards, m, tx.transactions, tx.statements, recurring.all, now),
       })
-    const curNow = cumulativeByDay(entriesOf(month), month)
+    const entries = entriesOf(month)
+    const curNow = cumulativeByDay(entries, month)
     const curPrev = cumulativeByDay(entriesOf(lastMonth), lastMonth)
     const length = Math.max(curNow.length, curPrev.length)
     const points = Array.from({ length }, (_, i) => ({
@@ -67,7 +73,7 @@ export function OverviewScreen() {
     }))
     const soFar = curNow[day - 1] ?? 0
     const prevSoFar = curPrev[Math.min(day, curPrev.length) - 1] ?? 0
-    return { points, soFar, prevSoFar, monthTotal: curNow.at(-1) ?? 0 }
+    return { entries, points, soFar, prevSoFar, monthTotal: curNow.at(-1) ?? 0 }
   }, [tx.transactions, tx.statements, accounts, recurring.all, finance.cards, now, month, lastMonth, day])
 
   const statements = useMemo(() => nextStatements(finance.cards, now, statementOf), [finance.cards, now, statementOf])
@@ -83,7 +89,11 @@ export function OverviewScreen() {
   )
   const recent = tx.transactions.filter((t) => t.date <= now).slice(0, 7)
   const names = new Map(accounts.map((a) => [a.id, accountName(a)]))
-  const invested = finance.activeInvestments.reduce((s, i) => s + i.amount, 0)
+  const balance = monthBalance(spending.entries, now)
+  const limits = budgets.limitsOf(month)
+  const lines = budgetLines(limits, spending.entries, now)
+  const budget = budgetTotals(lines)
+  const free = budget.limit - budget.spent - budget.scheduled
   const base30 = valueAt(finance.series, daysAgo(30))
   const delta30 = base30 === undefined ? null : finance.total - base30
   const pace = spending.prevSoFar > 0 ? Math.round(((spending.soFar - spending.prevSoFar) / spending.prevSoFar) * 100) : null
@@ -99,18 +109,28 @@ export function OverviewScreen() {
       wide: true,
     },
     {
-      label: 'Investido',
-      value: formatMoney(invested),
-      note: `${finance.activeInvestments.length} ${finance.activeInvestments.length === 1 ? 'aplicação' : 'aplicações'}`,
-      href: '#/finance',
-    },
-    {
-      label: `Gasto em ${formatMonth(month, true)}`,
-      value: formatMoney(spending.soFar),
-      note: pace === null ? `previsto ${formatMoney(spending.monthTotal)}` : `${pace <= 0 ? '▼' : '▲'} ${Math.abs(pace)}% vs ${formatMonth(lastMonth, true)} no dia ${day}`,
-      tone: pace === null ? undefined : pace <= 0 ? 'up' : 'down',
+      label: `Sobra em ${formatMonth(month, true)}`,
+      value: formatMoney(balance.soFar),
+      note: `prevista ${formatSignedMoney(balance.forecast)} no fim do mês`,
+      tone: balance.soFar >= 0 ? 'up' : 'down',
       href: '#/transactions',
     },
+    // With no budget, how this month's spending compares with last month's instead
+    lines.length
+      ? {
+          label: 'Livre no orçamento',
+          value: formatMoney(free),
+          note: free >= 0 ? `${Math.round(((budget.spent + budget.scheduled) / budget.limit) * 100)}% de ${formatMoney(budget.limit)}` : 'acima do orçamento',
+          tone: free >= 0 ? undefined : 'down',
+          href: '#/transactions',
+        }
+      : {
+          label: `Gasto em ${formatMonth(month, true)}`,
+          value: formatMoney(spending.soFar),
+          note: pace === null ? `previsto ${formatMoney(spending.monthTotal)}` : `${pace <= 0 ? '▼' : '▲'} ${Math.abs(pace)}% vs ${formatMonth(lastMonth, true)} no dia ${day}`,
+          tone: pace === null ? undefined : pace <= 0 ? 'up' : 'down',
+          href: '#/transactions',
+        },
     {
       label: 'Próximas faturas',
       value: formatMoney(statements.reduce((s, r) => s + r.amount, 0)),
@@ -128,7 +148,7 @@ export function OverviewScreen() {
 
   return (
     <>
-      <SiteHeader title="Visão geral">
+      <SiteHeader title="Início">
         <span className="font-mono text-sm text-muted-foreground uppercase">{formatMonth(month)}</span>
       </SiteHeader>
       <PageBody>
@@ -142,7 +162,7 @@ export function OverviewScreen() {
           <Card>
             <CardHeader>
               <CardTitle>Gasto acumulado no mês</CardTitle>
-              <CardDescription>Compras, contas e assinaturas por dia, comparado com {formatMonth(lastMonth)}</CardDescription>
+              <CardDescription>Compras e recorrentes por dia, comparado com {formatMonth(lastMonth)}</CardDescription>
             </CardHeader>
             <CardContent className="px-2 sm:px-6">
               {loading ? (
@@ -186,6 +206,10 @@ export function OverviewScreen() {
           </Card>
 
           <StatementPanel loading={loading} statements={statements} />
+        </div>
+
+        <div className="px-4 lg:px-6">
+          <BudgetCard loading={loading} month={month} lines={lines} onEdit={() => setEditingBudget(true)} />
         </div>
 
         <div className="grid gap-4 px-4 lg:px-6 @5xl/main:grid-cols-[1.9fr_1fr]">
@@ -258,7 +282,89 @@ export function OverviewScreen() {
           </Card>
         </div>
       </PageBody>
+
+      <BudgetDialog
+        open={editingBudget}
+        onOpenChange={setEditingBudget}
+        month={month}
+        limits={limits}
+        spent={spentByCategory(spending.entries)}
+        onSubmit={(next) => budgets.setLimits(month, next)}
+      />
     </>
+  )
+}
+
+/** The month's budget, one bar per category: spent, then what is still scheduled. */
+function BudgetCard({ loading, month, lines, onEdit }: { loading: boolean; month: string; lines: BudgetLine[]; onEdit: () => void }) {
+  const total = budgetTotals(lines)
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Orçamento de {formatMonth(month).split(' ')[0]}</CardTitle>
+        <CardDescription>
+          {lines.length
+            ? `${formatMoney(total.spent)} gastos${total.scheduled ? ` e ${formatMoney(total.scheduled)} previstos` : ''}, de ${formatMoney(total.limit)}`
+            : 'Defina um limite por categoria para acompanhar o mês.'}
+        </CardDescription>
+        <CardAction>
+          <Button variant={lines.length ? 'ghost' : 'outline'} size="sm" onClick={onEdit} disabled={loading}>
+            {lines.length ? 'Editar' : 'Definir orçamento'}
+          </Button>
+        </CardAction>
+      </CardHeader>
+      {(loading || lines.length > 0) && (
+        <CardContent>
+          {loading ? (
+            <Skeleton className="h-32 w-full" />
+          ) : (
+            <ul className="grid gap-x-8 gap-y-4 @xl/main:grid-cols-2 @5xl/main:grid-cols-3">
+              {lines.map((line) => (
+                <BudgetRow key={line.category} line={line} />
+              ))}
+            </ul>
+          )}
+          {!loading && (
+            <div className="mt-4 flex gap-5 font-mono text-xs text-muted-foreground">
+              <span className="flex items-center gap-2">
+                <span className="h-1.5 w-4 rounded-full bg-primary" /> gasto
+              </span>
+              <span className="flex items-center gap-2">
+                <span className="h-1.5 w-4 rounded-full bg-primary/35" /> previsto
+              </span>
+            </div>
+          )}
+        </CardContent>
+      )}
+    </Card>
+  )
+}
+
+function BudgetRow({ line }: { line: BudgetLine }) {
+  const used = line.spent + line.scheduled
+  const over = used > line.limit
+  // Past the limit the bar is the whole amount, so the limit shows as a mark inside it
+  const scale = Math.max(used, line.limit)
+  const width = (cents: number) => `${(cents / scale) * 100}%`
+  return (
+    <li className="flex flex-col gap-1.5 text-sm">
+      <span className="flex items-baseline justify-between gap-2">
+        <span className="truncate">{categoryLabel(line.category)}</span>
+        <span className={cn('shrink-0 tabular-nums', over && 'text-destructive')}>
+          {formatMoney(used)}
+          <span className="text-xs text-muted-foreground"> de {formatMoney(line.limit)}</span>
+        </span>
+      </span>
+      <span className="relative flex h-1.5 overflow-hidden rounded-full bg-accent">
+        <span className={cn('h-full bg-primary', over && 'bg-destructive')} style={{ width: width(line.spent) }} />
+        <span className={cn('h-full bg-primary/35', over && 'bg-destructive/35')} style={{ width: width(line.scheduled) }} />
+        {over && <span className="absolute inset-y-0 w-0.5 bg-background" style={{ left: width(line.limit) }} />}
+      </span>
+      <span className="text-xs text-muted-foreground">
+        {over ? `${formatMoney(used - line.limit)} acima` : `${formatMoney(line.limit - used)} livres`}
+        {line.scheduled > 0 && ` · ${formatMoney(line.scheduled)} previstos`}
+      </span>
+    </li>
   )
 }
 

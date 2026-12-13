@@ -14,7 +14,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { categoryLabel } from '@/domain/categories'
@@ -26,9 +26,12 @@ import { normalize } from '@/modules/cards/nubank-import'
 import { AccountSelect } from '@/modules/finance/AccountSelect'
 import { useFinance } from '@/modules/finance/useFinance'
 import { useRecurring } from '@/modules/recurring/useRecurring'
+import { spentByCategory } from './budget'
+import { BudgetDialog } from './BudgetDialog'
 import { monthEntries, statementsAround, totals, type Entry } from './month-entries'
 import { TransactionFormDialog } from './TransactionFormDialog'
 import type { Transaction } from './types'
+import { useBudgets } from './useBudgets'
 import { useTransactions } from './useTransactions'
 
 const ALL = 'all'
@@ -40,7 +43,8 @@ export function TransactionsScreen() {
   const finance = useFinance()
   const tx = useTransactions()
   const recurring = useRecurring()
-  const loading = finance.loading || tx.loading || recurring.loading
+  const budgets = useBudgets()
+  const loading = finance.loading || tx.loading || recurring.loading || budgets.loading
   const now = today()
 
   const [month, setMonth] = useState(currentMonth())
@@ -49,6 +53,7 @@ export function TransactionsScreen() {
   const [categoryFilter, setCategoryFilter] = useState(ALL)
   const [dialog, setDialog] = useState<{ group?: Transaction[] } | null>(null)
   const [deleting, setDeleting] = useState<Transaction | null>(null)
+  const [editingBudget, setEditingBudget] = useState(false)
 
   const accounts = useMemo(() => [...finance.cards, ...finance.accounts], [finance.cards, finance.accounts])
   const entries = useMemo(
@@ -71,7 +76,9 @@ export function TransactionsScreen() {
   const { spent, received } = totals(filtered)
   const days = groupByDay(filtered)
 
-  const byCategory = new Map<string, number>()
+  // Limits are for all accounts, so they only show without an account filter
+  const limits = accountFilter === ALL ? budgets.limitsOf(month) : new Map<string, number>()
+  const byCategory = new Map<string, number>([...limits.keys()].map((category) => [category, 0]))
   for (const e of entries) {
     if (e.kind !== 'expense' || (accountFilter !== ALL && e.accountId !== accountFilter)) continue
     const key = e.category ?? UNITEMIZED
@@ -204,6 +211,11 @@ export function TransactionsScreen() {
           <Card className="self-start">
             <CardHeader>
               <CardTitle>Para onde foi</CardTitle>
+              <CardAction>
+                <Button variant="ghost" size="sm" className="-my-1 h-7" onClick={() => setEditingBudget(true)} disabled={loading}>
+                  Orçamento
+                </Button>
+              </CardAction>
             </CardHeader>
             <CardContent className="flex flex-col gap-1">
               {loading ? (
@@ -211,23 +223,35 @@ export function TransactionsScreen() {
               ) : categories.length === 0 ? (
                 <p className="text-sm text-muted-foreground">Nenhuma saída neste mês.</p>
               ) : (
-                categories.map(([key, amount]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setCategoryFilter(categoryFilter === key ? ALL : key)}
-                    aria-pressed={categoryFilter === key}
-                    className={cn('flex flex-col gap-1.5 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/40', categoryFilter === key && 'bg-accent')}
-                  >
-                    <span className="flex justify-between gap-2">
-                      <span className="truncate">{key === UNITEMIZED ? 'Não detalhado' : categoryLabel(key)}</span>
-                      <span className="tabular-nums text-muted-foreground">{formatMoney(amount)}</span>
-                    </span>
-                    <span className="h-1.5 rounded-full bg-accent">
-                      <span className="block h-1.5 rounded-full bg-primary" style={{ width: `${max ? Math.max(2, (amount / max) * 100) : 0}%` }} />
-                    </span>
-                  </button>
-                ))
+                categories.map(([key, amount]) => {
+                  const limit = limits.get(key)
+                  const over = limit !== undefined && amount > limit
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setCategoryFilter(categoryFilter === key ? ALL : key)}
+                      aria-pressed={categoryFilter === key}
+                      className={cn('flex flex-col gap-1.5 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/40', categoryFilter === key && 'bg-accent')}
+                    >
+                      <span className="flex justify-between gap-2">
+                        <span className="truncate">{key === UNITEMIZED ? 'Não detalhado' : categoryLabel(key)}</span>
+                        <span className={cn('shrink-0 tabular-nums text-muted-foreground', over && 'text-destructive')}>{formatMoney(amount)}</span>
+                      </span>
+                      <span className="h-1.5 rounded-full bg-accent">
+                        <span
+                          className={cn('block h-1.5 rounded-full bg-primary', over && 'bg-destructive')}
+                          style={{ width: `${max && amount ? Math.max(2, (amount / max) * 100) : 0}%` }}
+                        />
+                      </span>
+                      {limit !== undefined && (
+                        <span className={cn('text-xs text-muted-foreground', over && 'text-destructive')}>
+                          de {formatMoney(limit)} · {over ? `${formatMoney(amount - limit)} acima` : `${formatMoney(limit - amount)} livres`}
+                        </span>
+                      )}
+                    </button>
+                  )
+                })
               )}
             </CardContent>
           </Card>
@@ -242,6 +266,14 @@ export function TransactionsScreen() {
         group={dialog?.group}
         onSubmit={(input) => tx.savePurchase(input, dialog?.group?.[0])}
         onDelete={setDeleting}
+      />
+      <BudgetDialog
+        open={editingBudget}
+        onOpenChange={setEditingBudget}
+        month={month}
+        limits={budgets.limitsOf(month)}
+        spent={spentByCategory(entries)}
+        onSubmit={(next) => budgets.setLimits(month, next)}
       />
       <AlertDialog open={deleting !== null} onOpenChange={(o) => !o && setDeleting(null)}>
         <AlertDialogContent>

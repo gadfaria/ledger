@@ -10,8 +10,8 @@ React + Vite + TypeScript, Tailwind CSS v4 + shadcn/ui, Recharts. Google Identit
 
 In top-bar order:
 
-- **Visão geral** (`#/overview`): net worth, spending this month against last month, the next card statements and what is due in the next 30 days.
-- **Lançamentos** (`#/transactions`): everything that came in or went out in a month, in one list by day: transactions, recurring items not yet paid and the part of card statements with no transactions. Filters by account and category, and totals by category.
+- **Início** (`#/overview`): net worth, what is left this month (money in minus money out, so far and forecast), what is free in the budget, spending against last month, the next card statements and what is due in the next 30 days.
+- **Lançamentos** (`#/transactions`): everything that came in or went out in a month, in one list by day: transactions, recurring items not yet paid and the part of card statements with no transactions. Filters by account and category, and totals by category against the monthly budget: a limit per category, set from a month on (the same limits show on Início, split into spent and still scheduled).
 - **Cartões** (`#/cards`, one card at `#/cards/<id>`): credit cards (last 4 digits only) and their statements, built from the card's transactions. A statement can be paid, given the total the bank charged (anything beyond its transactions shows as "não detalhado") and carry files. A Nubank statement exported as CSV can be imported: categories are suggested (from earlier purchases of the same merchant, then keyword rules), "Parcela k/n" lines become installment purchases, credits become refunds, purchases already registered and recurring charges already tracked on the card are left out, and the file's total can become the statement amount. `samples/Nubank_2027-01-15.csv` is an example file.
 - **Recorrentes** (`#/recurring`): what repeats, money out or in: rent, electricity, taxes, subscriptions, salary. Each month lists its occurrences to mark as paid or received (with the real amount and boleto files), next to the fixed monthly cost and the next due date. Items charged to a card fall on its statements instead.
 - **Patrimônio** (`#/finance`): accounts by institution with dated balances, net worth over time, and an Investimentos tab (CDB, LCI, LCA, Tesouro…) with maturity warnings and return on redemption.
@@ -28,6 +28,7 @@ db-ledger/
     finance.json         ← accounts (cards included), balances, investments
     transactions.json    ← transactions and card statement records
     recurring.json       ← bills, subscriptions and income that repeat
+    budgets.json         ← monthly limits per category
   attachments/
 backup-db-ledger/<date time>/   ← backups made from the user menu
 ```

@@ -5,6 +5,7 @@ import { addDays, addMonths, currentMonth, dayOfMonth, shiftMonth, today } from 
 import { buildStatement, firstStatementMonth, splitPurchase } from '@/modules/cards/statements'
 import type { Account, BalanceEntry, FinanceData, Investment } from '@/modules/finance/types'
 import { occurrencesUpTo, type Recurring, type RecurringData } from '@/modules/recurring/types'
+import type { BudgetData } from '@/modules/transactions/budget'
 import type { Statement, Transaction, TransactionsData } from '@/modules/transactions/types'
 
 /** Example data for demo mode, dated relative to today so the current month always has something. */
@@ -16,6 +17,7 @@ export function seedCollections(): Record<string, object> {
   return {
     finance: { schemaVersion: SCHEMA_VERSION, ...finance },
     recurring: { schemaVersion: SCHEMA_VERSION, ...recurring },
+    budgets: { schemaVersion: SCHEMA_VERSION, ...seedBudgets() },
     transactions: {
       schemaVersion: SCHEMA_VERSION,
       ...seedTransactions(account('Nubank'), account('Itaú Personnalité'), checking, recurring.recurring),
@@ -154,6 +156,23 @@ function seedTransactions(nubank: Account, itau: Account, checking: Account, rec
   }
 
   return { transactions, statements }
+}
+
+/** Limits for the everyday categories, set a few months back. */
+function seedBudgets(): BudgetData {
+  const month = shiftMonth(currentMonth(), -3)
+  const limits: [CategoryId, number][] = [
+    ['groceries', 1_400],
+    ['restaurants', 250],
+    ['rides', 150],
+    ['fuel', 400],
+    ['shopping', 600],
+    ['clothing', 400],
+    ['leisure', 300],
+    ['health', 250],
+    ['pet', 250],
+  ]
+  return { budgets: limits.map(([category, amount]) => ({ ...newSyncable(), category, amount: reais(amount), month })) }
 }
 
 function seedRecurring(nubank: Account, itau: Account, checking: Account): RecurringData {
