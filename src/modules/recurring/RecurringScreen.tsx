@@ -167,66 +167,69 @@ export function RecurringScreen() {
           />
         </StatStrip>
 
-        <div className="grid gap-4 px-4 lg:px-6 @5xl/main:grid-cols-[1fr_20rem]">
-          <div className="flex min-w-0 flex-col gap-3">
-            <ToggleGroup type="single" variant="outline" size="sm" value={filter} onValueChange={(v) => v && setFilter(v as Filter)} aria-label="Mostrar">
-              {FILTERS.map((f) => (
-                <ToggleGroupItem key={f.value} value={f.value} className="px-3">
-                  {f.label}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
+        {/* The filters sit above the grid, so the list and the side card start on the same line */}
+        <div className="flex flex-col gap-3 px-4 lg:px-6">
+          <ToggleGroup type="single" variant="outline" size="sm" value={filter} onValueChange={(v) => v && setFilter(v as Filter)} aria-label="Mostrar">
+            {FILTERS.map((f) => (
+              <ToggleGroupItem key={f.value} value={f.value} className="px-3">
+                {f.label}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
 
-            {loading ? (
-              <Skeleton className="h-80 w-full" />
-            ) : shown.length === 0 ? (
-              <Card>
-                <CardContent className="py-10 text-center text-sm text-muted-foreground">
-                  {recurring.all.length === 0 ? 'Nada recorrente ainda. Adicione aluguel, luz, assinaturas, salário…' : 'Nada neste mês.'}
-                </CardContent>
-              </Card>
-            ) : (
-              <ul className="overflow-hidden rounded-xl border bg-card">
-                {shown.map((o) => (
-                  <OccurrenceRow
-                    key={linkKey(o.item.id, o.date)}
-                    occurrence={o}
-                    origin={names.get(o.transaction?.accountId ?? o.item.accountId)}
-                    onSettle={() => setEntering({ occurrence: o, markDone: true })}
-                    onEnter={() => setEntering({ occurrence: o, markDone: false })}
-                    onUndo={() => o.transaction && tx.updateTransaction(o.transaction, { pending: true, date: o.date })}
-                    onClear={() => o.transaction && tx.deleteTransaction(o.transaction)}
-                    {...menu(o.item)}
-                  />
-                ))}
-              </ul>
-            )}
-          </div>
-
-          <Card className="self-start">
-            <CardHeader>
-              <CardTitle>Custo fixo por categoria</CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-3">
+          <div className="grid gap-4 @5xl/main:grid-cols-[1fr_20rem]">
+            <div className="min-w-0">
               {loading ? (
-                <Skeleton className="h-48 w-full" />
-              ) : categories.length === 0 ? (
-                <p className="text-sm text-muted-foreground">Nenhuma saída recorrente.</p>
+                <Skeleton className="h-80 w-full" />
+              ) : shown.length === 0 ? (
+                <Card>
+                  <CardContent className="py-10 text-center text-sm text-muted-foreground">
+                    {recurring.all.length === 0 ? 'Nada recorrente ainda. Adicione aluguel, luz, assinaturas, salário…' : 'Nada neste mês.'}
+                  </CardContent>
+                </Card>
               ) : (
-                categories.map(([category, amount]) => (
-                  <div key={category} className="flex flex-col gap-1.5 text-sm">
-                    <span className="flex justify-between gap-2">
-                      <span className="truncate">{categoryLabel(category)}</span>
-                      <span className="tabular-nums text-muted-foreground">{formatMoney(Math.round(amount))}</span>
-                    </span>
-                    <span className="h-1.5 rounded-full bg-accent">
-                      <span className="block h-1.5 rounded-full bg-primary" style={{ width: `${Math.max(2, (amount / maxCategory) * 100)}%` }} />
-                    </span>
-                  </div>
-                ))
+                <ul className="overflow-hidden rounded-xl border bg-card">
+                  {shown.map((o) => (
+                    <OccurrenceRow
+                      key={linkKey(o.item.id, o.date)}
+                      occurrence={o}
+                      origin={names.get(o.transaction?.accountId ?? o.item.accountId)}
+                      onSettle={() => setEntering({ occurrence: o, markDone: true })}
+                      onEnter={() => setEntering({ occurrence: o, markDone: false })}
+                      onUndo={() => o.transaction && tx.updateTransaction(o.transaction, { pending: true, date: o.date })}
+                      onClear={() => o.transaction && tx.deleteTransaction(o.transaction)}
+                      {...menu(o.item)}
+                    />
+                  ))}
+                </ul>
               )}
-            </CardContent>
-          </Card>
+            </div>
+
+            <Card className="self-start">
+              <CardHeader>
+                <CardTitle>Custo fixo por categoria</CardTitle>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-3">
+                {loading ? (
+                  <Skeleton className="h-48 w-full" />
+                ) : categories.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">Nenhuma saída recorrente.</p>
+                ) : (
+                  categories.map(([category, amount]) => (
+                    <div key={category} className="flex flex-col gap-1.5 text-sm">
+                      <span className="flex justify-between gap-2">
+                        <span className="truncate">{categoryLabel(category)}</span>
+                        <span className="tabular-nums text-muted-foreground">{formatMoney(Math.round(amount))}</span>
+                      </span>
+                      <span className="h-1.5 rounded-full bg-accent">
+                        <span className="block h-1.5 rounded-full bg-primary" style={{ width: `${Math.max(2, (amount / maxCategory) * 100)}%` }} />
+                      </span>
+                    </div>
+                  ))
+                )}
+              </CardContent>
+            </Card>
+          </div>
         </div>
 
         <section className="flex flex-col gap-3 px-4 lg:px-6">
