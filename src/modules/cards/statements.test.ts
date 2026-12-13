@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Account } from '@/modules/finance/types'
 import type { Recurring } from '@/modules/recurring/types'
 import type { Statement, Transaction } from '@/modules/transactions/types'
-import { buildStatement, chargesIn, closingDate, firstStatementMonth, splitPurchase, statementSpendMonth } from './statements'
+import { buildStatement, chargesIn, closingDate, firstStatementMonth, splitPurchase, statementPaidOn, statementSpendMonth } from './statements'
 
 const days = (dueDay: number, closingDay: number) => ({ dueDay, closingDay })
 
@@ -101,6 +101,32 @@ describe('buildStatement', () => {
     expect(buildStatement(card, '2027-01', [], [], [], '2027-01-16').status).toBe('overdue')
     const paid = { cardId: 'card', month: '2027-01', amount: 0, paidAt: '2027-01-15', updatedAt: '1' } as Statement
     expect(buildStatement(card, '2027-01', [], [paid], [], '2027-01-16').status).toBe('paid')
+  })
+
+  it('is paid by a transfer to the card for that statement', () => {
+    const payment = { ...tx(12000, 'transfer', ''), id: 'pay', accountId: 'checking', toAccountId: 'card', paysStatement: '2027-01', date: '2027-01-14' }
+    const s = buildStatement(card, '2027-01', [...transactions, payment], [], [], '2027-01-16')
+    expect([s.status, s.paidAt, s.payment?.id, s.itemized]).toEqual(['paid', '2027-01-14', 'pay', 12000])
+    expect(buildStatement(card, '2027-02', [...transactions, payment], [], [], '2027-02-16').status).toBe('overdue')
+  })
+})
+
+describe('statementPaidOn', () => {
+  // Closes on the 8th, due on the 15th
+  const card = days(15, 8)
+
+  it('picks the last statement closed by the payment date', () => {
+    expect(statementPaidOn(card, '2026-12-12')).toBe('2026-12')
+    expect(statementPaidOn(card, '2026-12-15')).toBe('2026-12')
+  })
+
+  it('picks the open one when the closed one is already paid and past due', () => {
+    expect(statementPaidOn(card, '2026-12-05')).toBe('2026-11')
+    expect(statementPaidOn(card, '2026-12-05', (m) => m === '2026-11')).toBe('2026-12')
+  })
+
+  it('keeps a second payment before the due date on the closed one', () => {
+    expect(statementPaidOn(card, '2026-12-11', (m) => m === '2026-12')).toBe('2026-12')
   })
 })
 

@@ -13,7 +13,7 @@ import type { CategoryId } from '@/domain/categories'
 import { formatDate, formatMoney, formatMoneyInput, parseMoney, today } from '@/lib/format'
 import { AccountSelect } from '@/modules/finance/AccountSelect'
 import type { Account } from '@/modules/finance/types'
-import type { TransactionKind } from '@/modules/transactions/types'
+import type { FlowKind } from '@/modules/transactions/types'
 import { FREQUENCIES, nextOccurrence, type Frequency, type Recurring, type RecurringInput } from './types'
 
 interface RecurringFormDialogProps {
@@ -36,10 +36,10 @@ export function RecurringFormDialog(props: RecurringFormDialogProps) {
 }
 
 const NONE = 'none'
-const DEFAULT_CATEGORY: Record<TransactionKind, CategoryId> = { expense: 'other', income: 'salary' }
+const DEFAULT_CATEGORY: Record<FlowKind, CategoryId> = { expense: 'other', income: 'salary' }
 
 function RecurringForm({ item, accounts, onSubmit, onOpenChange }: RecurringFormDialogProps) {
-  const [kind, setKind] = useState<TransactionKind>(item?.kind ?? 'expense')
+  const [kind, setKind] = useState<FlowKind>(item?.kind ?? 'expense')
   const [name, setName] = useState(item?.name ?? '')
   const [category, setCategory] = useState<CategoryId>(item?.category ?? DEFAULT_CATEGORY.expense)
   const [amountText, setAmountText] = useState(item ? formatMoneyInput(item.amount) : '')
@@ -57,7 +57,7 @@ function RecurringForm({ item, accounts, onSubmit, onOpenChange }: RecurringForm
   const next = valid ? nextOccurrence({ startDate, frequency, endDate: '' }, today()) : null
   const income = kind === 'income'
 
-  function changeKind(next: TransactionKind) {
+  function changeKind(next: FlowKind) {
     setKind(next)
     setCategory(DEFAULT_CATEGORY[next])
   }
@@ -96,7 +96,7 @@ function RecurringForm({ item, accounts, onSubmit, onOpenChange }: RecurringForm
           type="single"
           variant="outline"
           value={kind}
-          onValueChange={(v) => v && changeKind(v as TransactionKind)}
+          onValueChange={(v) => v && changeKind(v as FlowKind)}
           className="col-span-2 w-full *:flex-1"
           aria-label="Tipo"
         >

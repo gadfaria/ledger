@@ -18,7 +18,7 @@ export function cumulativeByDay(entries: Entry[], month: string): number[] {
   const perDay = new Array<number>(daysInMonth(month)).fill(0)
   for (const entry of entries) {
     if (entry.undated || !entry.date.startsWith(month)) continue
-    const sign = entry.kind === 'expense' ? 1 : entry.category === 'refund' ? -1 : 0
+    const sign = entry.kind === 'expense' ? 1 : entry.kind === 'income' && entry.category === 'refund' ? -1 : 0
     perDay[Number(entry.date.slice(8, 10)) - 1] += sign * entry.amount
   }
   let sum = 0

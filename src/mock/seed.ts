@@ -13,6 +13,7 @@ export function seedCollections(): Record<string, object> {
   const finance = seedFinance()
   const account = (name: string) => finance.accounts.find((a) => a.name === name)!
   const checking = finance.accounts.find((a) => a.institution === 'Nubank' && a.type === 'checking')!
+  const itauChecking = finance.accounts.find((a) => a.institution === 'Itaú' && a.type === 'checking')!
   const recurring = seedRecurring(account('Nubank'), account('Itaú Personnalité'), checking)
   return {
     finance: { schemaVersion: SCHEMA_VERSION, ...finance },
@@ -20,7 +21,7 @@ export function seedCollections(): Record<string, object> {
     budgets: { schemaVersion: SCHEMA_VERSION, ...seedBudgets() },
     transactions: {
       schemaVersion: SCHEMA_VERSION,
-      ...seedTransactions(account('Nubank'), account('Itaú Personnalité'), checking, recurring.recurring),
+      ...seedTransactions(account('Nubank'), account('Itaú Personnalité'), checking, itauChecking, account('Caixinha viagem'), recurring.recurring),
     },
   }
 }
@@ -78,7 +79,14 @@ function seedFinance(): FinanceData {
   return { accounts, balances, investments }
 }
 
-function seedTransactions(nubank: Account, itau: Account, checking: Account, recurring: Recurring[]): TransactionsData {
+function seedTransactions(
+  nubank: Account,
+  itau: Account,
+  checking: Account,
+  itauChecking: Account,
+  savings: Account,
+  recurring: Recurring[],
+): TransactionsData {
   const now = today()
   const transactions: Transaction[] = []
   const statements: Statement[] = []
@@ -139,23 +147,27 @@ function seedTransactions(nubank: Account, itau: Account, checking: Account, rec
   add(checking, 'Feira', 'groceries', 74, 10)
   add(checking, 'Rendimento caixinha', 'investmentIncome', 38.2, 1, 1, 'income')
 
-  // Past statements were paid; older ones were never imported, so only their total is known.
-  for (const card of [nubank, itau]) {
+  function transfer(from: Account, to: Account, description: string, amount: number, date: string, paysStatement?: string) {
+    transactions.push({ ...newSyncable(), kind: 'transfer', amount, date, description, category: 'other', accountId: from.id, toAccountId: to.id, paysStatement, notes: '' })
+  }
+  transfer(checking, savings, 'Aplicação caixinha', reais(400), addDays(now, -6))
+
+  // Past statements were paid from the checking account of the same bank; older ones were never
+  // imported, so only their total is known.
+  for (const [card, payer] of [
+    [nubank, checking],
+    [itau, itauChecking],
+  ]) {
     const open = firstStatementMonth(card.card!, now)
     for (let k = 1; k <= 4; k += 1) {
       const month = shiftMonth(open, -k)
       const view = buildStatement(card, month, transactions, [], recurring, now)
       if (view.dueDate >= now) continue
       const unitemized = k === 1 ? 0 : reais((card === nubank ? 1_900 : 850) + k * 120)
-      statements.push({
-        ...newSyncable(),
-        cardId: card.id,
-        month,
-        amount: unitemized ? view.itemized + unitemized : 0,
-        paidAt: addDays(view.dueDate, -1),
-        notes: '',
-        attachments: [],
-      })
+      if (unitemized) {
+        statements.push({ ...newSyncable(), cardId: card.id, month, amount: view.itemized + unitemized, paidAt: '', notes: '', attachments: [] })
+      }
+      transfer(payer, card, `Fatura ${card.name}`, view.itemized + unitemized, addDays(view.dueDate, -1), month)
     }
   }
 

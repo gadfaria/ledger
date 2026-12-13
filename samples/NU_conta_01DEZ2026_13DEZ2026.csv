@@ -1,0 +1,11 @@
+Data,Valor,Identificador,Descrição
+01/12/2026,-23.50,6750b1f2-0c41-4d9a-9b0e-1a2b3c4d5e01,Compra no débito - PADARIA REAL
+04/12/2026,-2800.00,6750b1f2-0c41-4d9a-9b0e-1a2b3c4d5e02,Transferência enviada pelo Pix - IMOBILIARIA LAR DOCE - 12.345.678/0001-90 - BCO BRADESCO S.A. (0237) Agência: 1234 Conta: 56789-0
+05/12/2026,12400.00,6750b1f2-0c41-4d9a-9b0e-1a2b3c4d5e03,Transferência recebida pelo Pix - EMPRESA EXEMPLO LTDA - 98.765.432/0001-10 - ITAÚ UNIBANCO S.A. (0341) Agência: 1 Conta: 2-3
+05/12/2026,-220.00,6750b1f2-0c41-4d9a-9b0e-1a2b3c4d5e04,Transferência enviada pelo Pix - MARIA DA SILVA - •••.123.456-•• - NU PAGAMENTOS - IP (0260) Agência: 1 Conta: 1234567-8
+07/12/2026,-400.00,6750b1f2-0c41-4d9a-9b0e-1a2b3c4d5e05,Aplicação RDB
+08/12/2026,-50.00,6750b1f2-0c41-4d9a-9b0e-1a2b3c4d5e06,Transferência enviada pelo Pix - JOÃO PEDRO SOUZA - •••.987.654-•• - CAIXA ECONOMICA FEDERAL (0104) Agência: 1 Conta: 2-3
+09/12/2026,-36.90,6750b1f2-0c41-4d9a-9b0e-1a2b3c4d5e07,Compra no débito - DROGASIL 1234
+11/12/2026,-2873.45,6750b1f2-0c41-4d9a-9b0e-1a2b3c4d5e08,Pagamento de fatura
+12/12/2026,-212.37,6750b1f2-0c41-4d9a-9b0e-1a2b3c4d5e09,Pagamento de boleto efetuado - ENEL DISTRIBUICAO SAO PAULO
+12/12/2026,150.00,6750b1f2-0c41-4d9a-9b0e-1a2b3c4d5e10,Resgate RDB

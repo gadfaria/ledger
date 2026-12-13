@@ -5,16 +5,21 @@ import { accountName, type Account } from '@/modules/finance/types'
 import { linkKey, occurrenceIn, RECURRING_HREF, settledBy, type Recurring } from '@/modules/recurring/types'
 import type { Statement, Transaction } from './types'
 
+/** What a transfer's side is called when it is an account not tracked here. */
+export const OTHER_ACCOUNT = 'Outra conta'
+
 /** One line of a month: a transaction, a recurring item's occurrence with nothing entered yet, or the part of a statement with no transactions. */
 export interface Entry {
   key: string
   kind: Transaction['kind']
   date: string
   description: string
-  /** The account, card or payment method it went through */
+  /** The account, card or payment method it went through; "From → To" on transfers */
   origin: string
   accountId?: string
-  /** null: the unitemized part of a statement */
+  /** Transfers: the account it went to */
+  toAccountId?: string
+  /** null: the unitemized part of a statement, or a transfer */
   category: CategoryId | null
   /** In cents, always positive */
   amount: number
@@ -65,14 +70,17 @@ export function monthEntries(month: string, sources: MonthSources): Entry[] {
   for (const t of sources.transactions) {
     if (!t.date.startsWith(month)) continue
     const pending = t.pending ? (t.kind === 'income' ? 'a receber' : 'a pagar') : undefined
+    const transfer = t.kind === 'transfer'
+    const name = (id: string | undefined) => (id && names.get(id)) || (transfer ? OTHER_ACCOUNT : '')
     entries.push({
       key: t.id,
       kind: t.kind,
       date: t.date,
       description: t.description,
-      origin: names.get(t.accountId) ?? '',
+      origin: transfer ? `${name(t.accountId)} → ${name(t.toAccountId)}` : name(t.accountId),
       accountId: t.accountId || undefined,
-      category: t.category,
+      toAccountId: (transfer && t.toAccountId) || undefined,
+      category: transfer ? null : t.category,
       amount: t.amount,
       transaction: t,
       note: [t.installment && `${t.installment.number}/${t.installment.count}`, pending].filter(Boolean).join(' · ') || undefined,
@@ -117,11 +125,12 @@ export function monthEntries(month: string, sources: MonthSources): Entry[] {
   return entries.sort((a, b) => b.date.localeCompare(a.date) || a.description.localeCompare(b.description))
 }
 
-/** Money out minus credits on the same side, and money in. */
+/** Money out minus credits on the same side, and money in. Transfers are neither. */
 export function totals(entries: Entry[]): { spent: number; received: number } {
   let spent = 0
   let received = 0
   for (const e of entries) {
+    if (e.kind === 'transfer') continue
     if (e.kind === 'expense') spent += e.amount
     // A refund lowers spending; other income is money in
     else if (e.category === 'refund') spent -= e.amount

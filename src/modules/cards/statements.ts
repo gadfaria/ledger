@@ -19,6 +19,17 @@ export function firstStatementMonth(card: Days, date: string): string {
   return card.dueDay > closing ? closes : shiftMonth(closes, 1)
 }
 
+/**
+ * The statement a payment made on `date` most likely pays: the last one closed by then. Once that one
+ * is paid and past its due date, a payment goes ahead to the open one; before that, a second payment
+ * is still taken as part of the closed one, so an open statement is never marked paid by mistake.
+ */
+export function statementPaidOn(card: Days, date: string, isPaid: (month: string) => boolean = () => false): string {
+  const open = firstStatementMonth(card, date)
+  const closed = shiftMonth(open, -1)
+  return isPaid(closed) && !isPaid(open) && date > dayOfMonth(closed, card.dueDay) ? open : closed
+}
+
 /** The day a statement closes (YYYY-MM-DD); its due date when the card has no closing day. */
 export function closingDate(card: Days, month: string): string {
   if (!card.closingDay) return dayOfMonth(month, card.dueDay)
@@ -62,6 +73,8 @@ export function splitPurchase(input: PurchaseInput, groupId: string): Transactio
     category: input.category,
     accountId: input.accountId,
     statementMonth: input.firstStatement ? shiftMonth(input.firstStatement, i) : undefined,
+    toAccountId: input.toAccountId,
+    paysStatement: input.paysStatement,
     installment: count > 1 ? { number: i + 1, count, groupId, purchaseDate: input.date } : undefined,
     notes: input.notes,
   }))
@@ -84,6 +97,10 @@ export interface StatementView {
   dueDate: string
   closingDate: string
   record: Statement | undefined
+  /** YYYY-MM-DD it was paid, empty while unpaid: marked on the statement, or the transfer that pays it */
+  paidAt: string
+  /** The transfer that paid it, when entered */
+  payment?: Transaction
   transactions: Transaction[]
   /** Recurring expenses charged to the card in this statement with no transaction entered for them */
   charges: { item: Recurring; date: string }[]
@@ -94,6 +111,11 @@ export interface StatementView {
   /** What the entered total has beyond its transactions (never negative) */
   unitemized: number
   status: StatementStatus
+}
+
+/** A transfer that pays a card's statement. */
+export function isPaymentOf(t: Transaction, cardId: string, month: string): boolean {
+  return t.kind === 'transfer' && !t.deleted && t.toAccountId === cardId && t.paysStatement === month
 }
 
 const purchaseDate = (t: Transaction) => t.installment?.purchaseDate ?? t.date
@@ -126,13 +148,17 @@ export function buildStatement(
   const amount = record?.amount || itemized
   const dueDate = dayOfMonth(month, days.dueDay)
   const closes = closingDate(days, month)
-  const status: StatementStatus = record?.paidAt ? 'paid' : dueDate < todayIso ? 'overdue' : closes <= todayIso ? 'closed' : 'open'
+  const payment = transactions.find((t) => isPaymentOf(t, card.id, month))
+  const paidAt = record?.paidAt || payment?.date || ''
+  const status: StatementStatus = paidAt ? 'paid' : dueDate < todayIso ? 'overdue' : closes <= todayIso ? 'closed' : 'open'
   return {
     card,
     month,
     dueDate,
     closingDate: closes,
     record,
+    paidAt,
+    payment,
     transactions: items,
     charges,
     itemized,

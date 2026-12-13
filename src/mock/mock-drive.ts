@@ -6,7 +6,7 @@ import { seedCollections } from './seed'
  * Only the queries the Store makes are understood (role tags and "in parents").
  */
 // Bumped when the data model changes, so old demo data starts over from the seed
-const STORAGE_KEY = 'ledger.mock.drive.v5'
+const STORAGE_KEY = 'ledger.mock.drive.v6'
 const FOLDER_MIME = 'application/vnd.google-apps.folder'
 
 interface MockFile extends DriveFile {

@@ -1,8 +1,9 @@
 import type { CategoryId } from '@/domain/categories'
+import { csvSeparator, findColumn, normalize, parseCsvDate, splitCsvLine } from '@/lib/csv'
 import { parseMoney, shiftMonth } from '@/lib/format'
 import type { Recurring } from '@/modules/recurring/types'
 import type { CardDetails } from '@/modules/finance/types'
-import type { PurchaseInput, Transaction } from '@/modules/transactions/types'
+import type { FlowKind, PurchaseInput, Transaction } from '@/modules/transactions/types'
 import { firstStatementMonth } from './statements'
 
 /**
@@ -38,55 +39,14 @@ export interface ParseResult {
   errors: string[]
 }
 
-/** Lowercase without accents. */
-export function normalize(text: string): string {
-  return text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
-}
-
-/** Splits one CSV line, honoring double quotes ("a, b" stays one field; "" is a quote). */
-function splitCsvLine(line: string, separator: string): string[] {
-  const fields: string[] = []
-  let current = ''
-  let quoted = false
-  for (let i = 0; i < line.length; i += 1) {
-    const char = line[i]
-    if (quoted) {
-      if (char === '"' && line[i + 1] === '"') {
-        current += '"'
-        i += 1
-      } else if (char === '"') quoted = false
-      else current += char
-    } else if (char === '"') quoted = true
-    else if (char === separator) {
-      fields.push(current)
-      current = ''
-    } else current += char
-  }
-  fields.push(current)
-  return fields.map((f) => f.trim())
-}
-
-/** "2026-12-02" or "02/12/2026" → "2026-12-02"; null when unreadable. */
-function parseDate(value: string): string | null {
-  const iso = value.match(/^(\d{4})-(\d{2})-(\d{2})/)
-  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`
-  const br = value.match(/^(\d{2})\/(\d{2})\/(\d{4})$/)
-  if (br) return `${br[3]}-${br[2]}-${br[1]}`
-  return null
-}
-
 const INSTALLMENT = /\s*[-–]?\s*parcela\s+(\d+)\s*\/\s*(\d+)\s*$/i
-
-function findColumn(header: string[], names: string[]): number {
-  return header.findIndex((h) => names.includes(normalize(h)))
-}
 
 export function parseNubankCsv(text: string): ParseResult {
   const lines = text.replace(/^﻿/, '').split(/\r?\n/)
   const headerIndex = lines.findIndex((l) => l.trim() !== '')
   if (headerIndex < 0) return { rows: [], errors: ['O arquivo está vazio.'] }
 
-  const separator = lines[headerIndex].includes(';') && !lines[headerIndex].includes(',') ? ';' : ','
+  const separator = csvSeparator(lines[headerIndex])
   const header = splitCsvLine(lines[headerIndex], separator)
   const dateCol = findColumn(header, ['date', 'data'])
   const titleCol = findColumn(header, ['title', 'titulo', 'descricao', 'description'])
@@ -101,7 +61,7 @@ export function parseNubankCsv(text: string): ParseResult {
     if (lines[i].trim() === '') continue
     const fields = splitCsvLine(lines[i], separator)
     const line = i + 1
-    const date = parseDate(fields[dateCol] ?? '')
+    const date = parseCsvDate(fields[dateCol] ?? '')
     const amount = parseMoney(fields[amountCol] ?? '')
     const title = fields[titleCol] ?? ''
     if (!date || amount === null || !title) {
@@ -160,12 +120,12 @@ export function suggestCategory(description: string, learned: Map<string, Catego
   return RULES.find(([pattern]) => pattern.test(text))?.[1] ?? 'other'
 }
 
-/** Merchant → category from spending already registered, newest last so it wins. */
-export function learnCategories(transactions: Transaction[]): Map<string, CategoryId> {
+/** Merchant → category from spending (or income) already registered, newest last so it wins. */
+export function learnCategories(transactions: Transaction[], kind: FlowKind = 'expense'): Map<string, CategoryId> {
   const learned = new Map<string, CategoryId>()
-  const sorted = transactions.filter((t) => t.kind === 'expense').sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
+  const sorted = transactions.filter((t) => t.kind === kind).sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
   for (const t of sorted) {
-    if (t.category !== 'other') learned.set(merchantKey(t.description), t.category)
+    if (t.category !== 'other' && t.category !== 'otherIncome') learned.set(merchantKey(t.description), t.category)
   }
   return learned
 }

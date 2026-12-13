@@ -1,9 +1,13 @@
 import type { CategoryId } from '@/domain/categories'
 import type { Attachment, Syncable } from '@/domain/types'
 
-export type TransactionKind = 'expense' | 'income'
+/** Money out or in: what recurring items can be */
+export type FlowKind = 'expense' | 'income'
 
-/** Money that came in or went out: a card purchase, a Pix, a refund… */
+/** A transfer moves money between the person's own accounts (a card bill paid from checking, an investment): neither spent nor earned. */
+export type TransactionKind = FlowKind | 'transfer'
+
+/** Money that came in, went out or moved: a card purchase, a Pix, a refund, a card bill paid… */
 export interface Transaction extends Syncable {
   kind: TransactionKind
   /** In cents, always positive: `kind` says which way it went */
@@ -12,8 +16,14 @@ export interface Transaction extends Syncable {
   date: string
   description: string
   category: CategoryId
-  /** The account it went through (a bank account or a credit card), or empty */
+  /** The account it went through (a bank account or a credit card), or empty. On transfers, the one it left. */
   accountId: string
+  /** Transfers: the account it went to; empty for an account of the person's not tracked here */
+  toAccountId?: string
+  /** Transfers to a card: the statement it pays (YYYY-MM), which then counts as paid */
+  paysStatement?: string
+  /** Imported from a bank statement: the bank's id for the line, to recognize it on the next import */
+  externalId?: string
   /** On cards: the statement it is charged in, as the month that statement is due (YYYY-MM) */
   statementMonth?: string
   /** Set when a purchase was split: every installment is its own transaction, sharing `groupId` */
@@ -81,5 +91,8 @@ export interface PurchaseInput {
   count: number
   /** On cards: the statement of the first installment (YYYY-MM) */
   firstStatement?: string
+  /** Transfers: see `Transaction` */
+  toAccountId?: string
+  paysStatement?: string
   notes: string
 }

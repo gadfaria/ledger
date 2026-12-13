@@ -9,9 +9,10 @@ import { Textarea } from '@/components/ui/textarea'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import type { CategoryId } from '@/domain/categories'
 import { formatMoney, formatMoneyInput, formatMonth, parseMoney, shiftMonth, today } from '@/lib/format'
-import { firstStatementMonth, splitPurchase } from '@/modules/cards/statements'
+import { firstStatementMonth, splitPurchase, statementPaidOn } from '@/modules/cards/statements'
 import { AccountSelect } from '@/modules/finance/AccountSelect'
-import { isCard, type Account } from '@/modules/finance/types'
+import { cardLabel, isCard, isClosed, type Account } from '@/modules/finance/types'
+import { OTHER_ACCOUNT } from './month-entries'
 import type { PurchaseInput, Transaction, TransactionKind } from './types'
 
 interface TransactionFormDialogProps {
@@ -23,6 +24,8 @@ interface TransactionFormDialogProps {
   defaultAccountId?: string
   /** Every installment of the purchase being edited, or empty for a new one */
   group?: Transaction[]
+  /** Whether a card's statement is already paid, to suggest the one a transfer pays */
+  isStatementPaid?: (cardId: string, month: string) => boolean
   onSubmit: (input: PurchaseInput) => Promise<boolean>
   onDelete?: (transaction: Transaction) => void
 }
@@ -40,7 +43,7 @@ export function TransactionFormDialog(props: TransactionFormDialogProps) {
 const NONE = 'none'
 const MAX_INSTALLMENTS = 48
 
-function TransactionForm({ accounts, defaultAccountId, group = [], onSubmit, onOpenChange, onDelete }: TransactionFormDialogProps) {
+function TransactionForm({ accounts, defaultAccountId, group = [], isStatementPaid, onSubmit, onOpenChange, onDelete }: TransactionFormDialogProps) {
   const first = [...group].sort((a, b) => (a.installment?.number ?? 1) - (b.installment?.number ?? 1))[0]
   const [kind, setKind] = useState<TransactionKind>(first?.kind ?? 'expense')
   const [description, setDescription] = useState(first?.description ?? '')
@@ -51,14 +54,30 @@ function TransactionForm({ accounts, defaultAccountId, group = [], onSubmit, onO
   const [installments, setInstallments] = useState(String(first?.installment?.count ?? 1))
   /** Empty while the statement follows the purchase date */
   const [statement, setStatement] = useState(first?.statementMonth ?? '')
+  const [toAccountId, setToAccountId] = useState(first?.toAccountId || NONE)
+  /** Empty while the statement a transfer pays follows the card and date */
+  const [paysStatement, setPaysStatement] = useState(first?.paysStatement ?? '')
   const [notes, setNotes] = useState(first?.notes ?? '')
   const [pending, setPending] = useState(false)
 
+  const transfer = kind === 'transfer'
   const account = accounts.find((a) => a.id === accountId)
-  const onCard = Boolean(account && isCard(account) && account.card)
+  const onCard = !transfer && Boolean(account && isCard(account) && account.card)
   const parsed = parseMoney(amount)
   const count = onCard && kind === 'expense' ? Math.round(Number(installments)) : 1
-  const valid = description.trim() !== '' && parsed !== null && parsed > 0 && date !== '' && count >= 1 && count <= MAX_INSTALLMENTS
+  // A transfer needs two different accounts, one of them at least tracked here
+  const sameAccount = transfer && accountId === toAccountId
+  const valid =
+    description.trim() !== '' && parsed !== null && parsed > 0 && date !== '' && count >= 1 && count <= MAX_INSTALLMENTS && !sameAccount
+
+  const target = transfer ? accounts.find((a) => a.id === toAccountId) : undefined
+  const payingCard = target && isCard(target) && target.card ? target : undefined
+  // The payment being edited doesn't make its own statement count as paid
+  const paidElsewhere = (month: string) =>
+    Boolean(payingCard && isStatementPaid?.(payingCard.id, month)) && !(first?.toAccountId === payingCard?.id && first?.paysStatement === month)
+  const suggestedPaid = payingCard ? statementPaidOn(payingCard.card!, date || today(), paidElsewhere) : ''
+  const paidStatement = payingCard ? paysStatement || suggestedPaid : undefined
+  const paidMonths = payingCard ? [...new Set([paidStatement!, ...[-2, -1, 0, 1].map((n) => shiftMonth(suggestedPaid, n))])].sort() : []
 
   const suggested = onCard ? firstStatementMonth(account!.card!, date || today()) : ''
   const firstStatement = onCard ? statement || suggested : undefined
@@ -68,12 +87,14 @@ function TransactionForm({ accounts, defaultAccountId, group = [], onSubmit, onO
     return {
       kind,
       description: description.trim(),
-      category,
+      category: transfer ? 'other' : category,
       accountId: accountId === NONE ? '' : accountId,
       amount: parsed!,
       date,
       count,
       firstStatement,
+      toAccountId: transfer ? (toAccountId === NONE ? '' : toAccountId) : undefined,
+      paysStatement: paidStatement,
       notes: notes.trim(),
     }
   }
@@ -96,12 +117,24 @@ function TransactionForm({ accounts, defaultAccountId, group = [], onSubmit, onO
   function changeDate(next: string) {
     setDate(next)
     setStatement('')
+    setPaysStatement('')
+  }
+
+  function changeTo(next: string) {
+    setToAccountId(next)
+    setPaysStatement('')
+    const card = accounts.find((a) => a.id === next && isCard(a))
+    if (card && !description.trim()) setDescription(`Fatura ${card.name || cardLabel(card)}`)
   }
 
   function changeKind(next: TransactionKind) {
     setKind(next)
     // Categories differ between money out and money in
     setCategory(next === 'income' ? (onCard ? 'refund' : 'salary') : 'other')
+    // Money leaves a bank account, never a card
+    if (next === 'transfer' && (!account || isCard(account))) {
+      setAccountId(accounts.find((a) => a.type === 'checking' && !isClosed(a))?.id ?? NONE)
+    }
   }
 
   const parts = valid && count > 1 ? splitPurchase(input(), '') : []
@@ -111,7 +144,11 @@ function TransactionForm({ accounts, defaultAccountId, group = [], onSubmit, onO
       <DialogHeader>
         <DialogTitle>{first ? 'Editar lançamento' : 'Novo lançamento'}</DialogTitle>
         <DialogDescription>
-          {first?.installment ? `Compra em ${first.installment.count}x: a mudança vale para todas as parcelas.` : 'Uma compra, um Pix, um estorno, uma entrada.'}
+          {transfer
+            ? 'Dinheiro entre contas suas, como pagar a fatura: não conta como saída nem como entrada.'
+            : first?.installment
+              ? `Compra em ${first.installment.count}x: a mudança vale para todas as parcelas.`
+              : 'Uma compra, um Pix, um estorno, uma entrada.'}
         </DialogDescription>
       </DialogHeader>
 
@@ -126,13 +163,14 @@ function TransactionForm({ accounts, defaultAccountId, group = [], onSubmit, onO
         >
           <ToggleGroupItem value="expense">Saída</ToggleGroupItem>
           <ToggleGroupItem value="income">Entrada</ToggleGroupItem>
+          <ToggleGroupItem value="transfer">Transferência</ToggleGroupItem>
         </ToggleGroup>
         <Field label="Descrição" id="tx-description" className="col-span-2">
           <Input
             id="tx-description"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            placeholder={kind === 'income' ? 'Ex.: Salário, reembolso' : 'Ex.: Mercado, iFood'}
+            placeholder={transfer ? 'Ex.: Fatura do cartão, aplicação' : kind === 'income' ? 'Ex.: Salário, reembolso' : 'Ex.: Mercado, iFood'}
             autoFocus
           />
         </Field>
@@ -142,12 +180,44 @@ function TransactionForm({ accounts, defaultAccountId, group = [], onSubmit, onO
         <Field label="Data" id="tx-date">
           <Input id="tx-date" type="date" value={date} onChange={(e) => changeDate(e.target.value)} />
         </Field>
-        <Field label="Categoria" id="tx-category" className="col-span-2">
-          <CategorySelect id="tx-category" kind={kind} value={category} onChange={setCategory} />
-        </Field>
-        <Field label="Conta ou cartão" id="tx-account" className="col-span-2">
-          <AccountSelect id="tx-account" value={accountId} onChange={changeAccount} accounts={accounts} emptyValue={NONE} emptyLabel="Não informar" />
-        </Field>
+        {transfer ? (
+          <>
+            <Field label="De" id="tx-from">
+              <AccountSelect id="tx-from" value={accountId} onChange={changeAccount} accounts={accounts.filter((a) => !isCard(a))} emptyValue={NONE} emptyLabel={OTHER_ACCOUNT} />
+            </Field>
+            <Field label="Para" id="tx-to">
+              <AccountSelect id="tx-to" value={toAccountId} onChange={changeTo} accounts={accounts} emptyValue={NONE} emptyLabel={OTHER_ACCOUNT} />
+            </Field>
+            {sameAccount && (
+              <p className="col-span-2 text-sm text-destructive">{accountId === NONE ? 'Escolha ao menos uma conta sua.' : 'Escolha contas diferentes.'}</p>
+            )}
+            {payingCard && (
+              <Field label="Fatura paga" id="tx-pays" className="col-span-2">
+                <Select value={paidStatement} onValueChange={setPaysStatement}>
+                  <SelectTrigger id="tx-pays" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {paidMonths.map((month) => (
+                      <SelectItem key={month} value={month}>
+                        {formatMonth(month, true)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            )}
+          </>
+        ) : (
+          <>
+            <Field label="Categoria" id="tx-category" className="col-span-2">
+              <CategorySelect id="tx-category" kind={kind} value={category} onChange={setCategory} />
+            </Field>
+            <Field label="Conta ou cartão" id="tx-account" className="col-span-2">
+              <AccountSelect id="tx-account" value={accountId} onChange={changeAccount} accounts={accounts} emptyValue={NONE} emptyLabel="Não informar" />
+            </Field>
+          </>
+        )}
         {onCard && (
           <>
             {kind === 'expense' && (

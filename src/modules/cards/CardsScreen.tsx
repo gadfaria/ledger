@@ -63,7 +63,7 @@ export function CardsScreen({ path }: ModuleScreenProps) {
   const actions: CardActions = {
     onPay: (statement) => setStatementDialog({ statement, markPaid: true }),
     onEnterTotal: (statement) => setStatementDialog({ statement, markPaid: false }),
-    onUndo: (s) => s.record && void tx.saveStatement(s.card.id, s.month, { amount: s.record.amount, paidAt: '', notes: s.record.notes }),
+    onUndo: (s) => void tx.saveStatement(s.card.id, s.month, { amount: s.record?.amount ?? 0, paidAt: '', notes: s.record?.notes ?? '' }, { payment: null }),
     onAdd: (card) => setTxDialog({ accountId: card.id }),
     onImport: (card) => setImportDialog({ cardId: card.id }),
     onEdit: (card) => setCardDialog({ card }),
@@ -142,14 +142,16 @@ export function CardsScreen({ path }: ModuleScreenProps) {
         accounts={[...finance.cards, ...finance.accounts]}
         defaultAccountId={txDialog?.accountId}
         group={txDialog?.group}
+        isStatementPaid={tx.isStatementPaid}
         onSubmit={(input) => tx.savePurchase(input, txDialog?.group?.[0])}
         onDelete={setDeletingTx}
       />
       <StatementDialog
         statement={statementDialog?.statement ?? null}
         markPaid={statementDialog?.markPaid ?? false}
+        accounts={finance.accounts}
         onClose={() => setStatementDialog(null)}
-        onSubmit={(s, input, newFiles, removed) => tx.saveStatement(s.card.id, s.month, input, newFiles, removed)}
+        onSubmit={(s, input, options) => tx.saveStatement(s.card.id, s.month, input, options)}
       />
       <ImportStatementDialog
         open={importDialog !== null}
@@ -425,7 +427,7 @@ function CardDetail({
           <div className="flex flex-col gap-1">
             <div className="flex items-center gap-2">
               <StatusBadge status={s.status} />
-              {s.record?.paidAt && <span className="text-xs text-muted-foreground">paga em {shortDate(s.record.paidAt)}</span>}
+              {s.paidAt && <span className="text-xs text-muted-foreground">paga em {shortDate(s.paidAt)}</span>}
             </div>
             <span className="text-3xl font-semibold tabular-nums">{formatMoney(s.amount)}</span>
             <span className="text-sm text-muted-foreground">

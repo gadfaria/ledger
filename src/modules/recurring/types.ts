@@ -1,7 +1,7 @@
 import type { CategoryId } from '@/domain/categories'
 import type { Syncable } from '@/domain/types'
 import { addMonths, monthsBetween, parseDate, shiftMonth } from '@/lib/format'
-import type { Transaction, TransactionKind } from '@/modules/transactions/types'
+import type { FlowKind, Transaction } from '@/modules/transactions/types'
 
 export const RECURRING_HREF = '#/recurring'
 
@@ -18,7 +18,7 @@ export type Frequency = keyof typeof FREQUENCIES
 
 /** Money that comes in or goes out on a schedule: rent, electricity, Netflix, salary. */
 export interface Recurring extends Syncable {
-  kind: TransactionKind
+  kind: FlowKind
   name: string
   category: CategoryId
   /** Per occurrence, in cents; the expected value when `variable` */
@@ -101,7 +101,7 @@ export function scheduleLabel(item: Pick<Recurring, 'frequency' | 'startDate'>):
 
 export type OccurrenceStatus = 'done' | 'pending' | 'overdue' | 'onCard'
 
-export function statusLabel(status: OccurrenceStatus, kind: TransactionKind): string {
+export function statusLabel(status: OccurrenceStatus, kind: FlowKind): string {
   if (status === 'onCard') return 'No cartão'
   if (status === 'done') return kind === 'income' ? 'Recebida' : 'Paga'
   if (status === 'overdue') return kind === 'income' ? 'Não recebida' : 'Atrasada'

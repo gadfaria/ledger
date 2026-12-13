@@ -23,6 +23,7 @@ import { InvestmentsPanel } from './InvestmentsPanel'
 import { NetWorthChart } from './NetWorthChart'
 import { SummaryCards } from './SummaryCards'
 import { useRecurring } from '@/modules/recurring/useRecurring'
+import { accountRemoval } from '@/modules/transactions/transfers'
 import { useTransactions } from '@/modules/transactions/useTransactions'
 import { accountLabel, isClosed, type Account } from './types'
 import { useFinance } from './useFinance'
@@ -41,7 +42,8 @@ export function FinanceScreen() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
 
   const investmentsIn = (account: Account | null) => finance.activeInvestments.filter((i) => account && i.accountId === account.id)
-  const deletingCount = deleting ? tx.transactions.filter((t) => t.accountId === deleting.id).length : 0
+  // Transfers stay with the other account, so only what is really deleted counts
+  const deletingCount = deleting ? accountRemoval(tx.transactions, deleting.id).filter((t) => t.deleted).length : 0
   const deletingInvestments = deleting
     ? [...finance.activeInvestments, ...finance.redeemedInvestments].filter((i) => i.accountId === deleting.id).length
     : 0

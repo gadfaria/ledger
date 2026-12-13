@@ -250,8 +250,8 @@ export function OverviewScreen() {
                         </span>
                         <span className="truncate text-xs text-muted-foreground">{names.get(t.accountId)}</span>
                       </span>
-                      <span className="hidden truncate text-muted-foreground sm:block">{categoryLabel(t.category)}</span>
-                      <span className={cn('text-right tabular-nums', t.kind === 'income' && 'text-primary')}>
+                      <span className="hidden truncate text-muted-foreground sm:block">{t.kind === 'transfer' ? 'Transferência' : categoryLabel(t.category)}</span>
+                      <span className={cn('text-right tabular-nums', t.kind === 'income' && 'text-primary', t.kind === 'transfer' && 'text-muted-foreground')}>
                         {t.kind === 'income' ? '+' : ''}
                         {formatMoney(t.amount)}
                       </span>

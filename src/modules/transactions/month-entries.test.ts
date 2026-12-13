@@ -59,6 +59,14 @@ describe('totals', () => {
     ])
     expect(totals(entries)).toEqual({ spent: 3500, received: 900000 })
   })
+
+  it('leaves transfers out', () => {
+    const entries = entriesOf('2026-10', [
+      tx('market', { amount: 5000 }),
+      tx('bill', { kind: 'transfer', amount: 5000, accountId: checking.id, toAccountId: card.id, paysStatement: '2026-10', statementMonth: undefined }),
+    ])
+    expect(totals(entries)).toEqual({ spent: 5000, received: 0 })
+  })
 })
 
 describe('monthEntries', () => {
@@ -68,6 +76,14 @@ describe('monthEntries', () => {
       tx('out', { date: '2026-09-30' }),
     ])
     expect(entries.map((e) => [e.description, e.origin, e.note])).toEqual([['in', 'Nubank', '2/3']])
+  })
+
+  it('shows a transfer between its accounts, with no category', () => {
+    const transfer = { kind: 'transfer' as const, accountId: checking.id, toAccountId: card.id, statementMonth: undefined }
+    const [toCard] = entriesOf('2026-10', [tx('bill', transfer)])
+    expect([toCard.origin, toCard.category, toCard.toAccountId]).toEqual(['Itaú · Conta corrente → Nubank', null, card.id])
+    const [untracked] = entriesOf('2026-10', [tx('savings', { ...transfer, toAccountId: '' })])
+    expect(untracked.origin).toBe('Itaú · Conta corrente → Outra conta')
   })
 
   it('names bank accounts by institution and type', () => {

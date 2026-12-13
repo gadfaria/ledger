@@ -110,7 +110,7 @@ export function buildSearchIndex(s: SearchSources): SearchItem[] {
         formatDate(t.installment?.purchaseDate ?? t.date),
         account && (account.name || account.institution),
       ]),
-      keywords: [categoryLabel(t.category), t.notes, t.kind === "income" ? "entrada" : "compra"],
+      keywords: t.kind === "transfer" ? ["transferência", t.notes] : [categoryLabel(t.category), t.notes, t.kind === "income" ? "entrada" : "compra"],
       href: account?.type === "creditCard" ? `#/cards/${account.id}` : "#/transactions",
     })
   }

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
-import { ChevronLeftIcon, ChevronRightIcon, PlusIcon, SearchIcon, XIcon } from 'lucide-react'
+import { ChevronLeftIcon, ChevronRightIcon, FileUpIcon, PlusIcon, SearchIcon, XIcon } from 'lucide-react'
+import { toast } from 'sonner'
 import { PageBody } from '@/components/app-layout'
 import { SiteHeader } from '@/components/site-header'
 import { Stat, StatStrip } from '@/components/stat'
@@ -18,14 +19,16 @@ import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/componen
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { categoryLabel } from '@/domain/categories'
+import { normalize } from '@/lib/csv'
 import { currentMonth, formatDate, formatMoney, formatMonth, shiftMonth, today } from '@/lib/format'
 import { navigate } from '@/lib/navigate'
 import { useValuesHidden } from '@/lib/privacy'
 import { cn } from '@/lib/utils'
-import { normalize } from '@/modules/cards/nubank-import'
 import { AccountSelect } from '@/modules/finance/AccountSelect'
+import { accountName } from '@/modules/finance/types'
 import { useFinance } from '@/modules/finance/useFinance'
 import { useRecurring } from '@/modules/recurring/useRecurring'
+import { BankImportDialog } from './BankImportDialog'
 import { spentByCategory } from './budget'
 import { BudgetDialog } from './BudgetDialog'
 import { monthEntries, statementsAround, totals, type Entry } from './month-entries'
@@ -54,6 +57,7 @@ export function TransactionsScreen() {
   const [dialog, setDialog] = useState<{ group?: Transaction[] } | null>(null)
   const [deleting, setDeleting] = useState<Transaction | null>(null)
   const [editingBudget, setEditingBudget] = useState(false)
+  const [importing, setImporting] = useState(false)
 
   const accounts = useMemo(() => [...finance.cards, ...finance.accounts], [finance.cards, finance.accounts])
   const entries = useMemo(
@@ -68,10 +72,11 @@ export function TransactionsScreen() {
   )
 
   const filtered = entries.filter((e) => {
-    if (accountFilter !== ALL && e.accountId !== accountFilter) return false
-    if (categoryFilter !== ALL && (e.category ?? UNITEMIZED) !== categoryFilter) return false
+    if (accountFilter !== ALL && e.accountId !== accountFilter && e.toAccountId !== accountFilter) return false
+    // Transfers have no category: a category filter leaves them out
+    if (categoryFilter !== ALL && (e.kind === 'transfer' || (e.category ?? UNITEMIZED) !== categoryFilter)) return false
     const q = normalize(query.trim())
-    return !q || normalize(`${e.description} ${e.origin} ${e.category ? categoryLabel(e.category) : ''}`).includes(q)
+    return !q || normalize(`${e.description} ${e.origin} ${entryLabel(e)}`).includes(q)
   })
   const { spent, received } = totals(filtered)
   const days = groupByDay(filtered)
@@ -93,6 +98,10 @@ export function TransactionsScreen() {
   return (
     <>
       <SiteHeader title="Lançamentos">
+        <Button size="sm" variant="outline" onClick={() => setImporting(true)} disabled={loading} aria-label="Importar extrato">
+          <FileUpIcon />
+          <span className="hidden sm:inline">Importar extrato</span>
+        </Button>
         <Button size="sm" onClick={() => setDialog({})} disabled={loading}>
           <PlusIcon />
           <span className="hidden sm:inline">Novo lançamento</span>
@@ -191,11 +200,17 @@ export function TransactionsScreen() {
                                 {e.note && <span className="shrink-0 font-mono text-xs text-muted-foreground">{e.note}</span>}
                               </span>
                               <span className="truncate text-xs text-muted-foreground">
-                                {e.category ? categoryLabel(e.category) : 'Não detalhado'}
+                                {entryLabel(e)}
                                 {e.origin && ` · ${e.origin}`}
                               </span>
                             </span>
-                            <span className={cn('shrink-0 tabular-nums', e.kind === 'income' && 'text-primary', e.estimated && 'text-muted-foreground')}>
+                            <span
+                              className={cn(
+                                'shrink-0 tabular-nums',
+                                e.kind === 'income' && 'text-primary',
+                                (e.estimated || e.kind === 'transfer') && 'text-muted-foreground',
+                              )}
+                            >
                               {e.kind === 'income' ? '+' : ''}
                               {formatMoney(e.amount)}
                             </span>
@@ -265,8 +280,33 @@ export function TransactionsScreen() {
         accounts={accounts}
         defaultAccountId={accountFilter !== ALL ? accountFilter : undefined}
         group={dialog?.group}
+        isStatementPaid={tx.isStatementPaid}
         onSubmit={(input) => tx.savePurchase(input, dialog?.group?.[0])}
         onDelete={setDeleting}
+      />
+      <BankImportDialog
+        open={importing}
+        onOpenChange={setImporting}
+        accounts={accounts}
+        accountId={accountFilter !== ALL ? accountFilter : undefined}
+        transactions={tx.transactions}
+        recurring={recurring.all}
+        isStatementPaid={tx.isStatementPaid}
+        lastBalanceDate={(id) => finance.history.get(id)?.[0]?.date}
+        onImport={async (account, writes, balance) => {
+          const ok = (!writes.length || (await tx.importBankStatement(writes))) && (!balance || (await finance.addBalance(account.id, balance.amount, balance.date)))
+          if (ok) {
+            const count = writes.length
+            toast.success(count ? `${count} ${count === 1 ? 'lançamento importado' : 'lançamentos importados'}` : 'Saldo atualizado', {
+              description: accountName(account),
+            })
+            // Show the newest month imported, on that account
+            const newest = writes.map((w) => ('input' in w ? w.input.date : w.changes.date ?? '')).sort().at(-1)
+            if (newest) setMonth(newest.slice(0, 7))
+            setAccountFilter(account.id)
+          }
+          return ok
+        }}
       />
       <BudgetDialog
         open={editingBudget}
@@ -300,6 +340,12 @@ export function TransactionsScreen() {
       </AlertDialog>
     </>
   )
+}
+
+/** What an entry is: its category, a transfer, or the part of a statement with no transactions. */
+function entryLabel(e: Entry): string {
+  if (e.kind === 'transfer') return 'Transferência'
+  return e.category ? categoryLabel(e.category) : 'Não detalhado'
 }
 
 /** Entries by day, newest first; the undated part of statements last. */

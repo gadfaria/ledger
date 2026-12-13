@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { guessAccount, type Account } from './types'
+import { guessAccount, guessPayer, type Account } from './types'
 
 const account = (id: string, institution: string, type: Account['type'], closedAt?: string): Account => ({
   id,
@@ -32,5 +32,15 @@ describe('guessAccount', () => {
   it('finds nothing for an institution without an open account', () => {
     expect(guessAccount('Nubank', accounts)).toBeUndefined()
     expect(guessAccount('XP Investimentos', [accounts[0], accounts[1]])).toBeUndefined()
+  })
+})
+
+describe('guessPayer', () => {
+  it('prefers an open checking account of the same bank, else any', () => {
+    const card = account('card', 'Itaú', 'creditCard')
+    const nubank = account('nubank', 'Nubank', 'checking')
+    expect(guessPayer(card, [nubank, account('closed', 'Itaú', 'checking', '2026-01-10'), account('itau', 'Itau', 'checking')])?.id).toBe('itau')
+    expect(guessPayer(card, [account('savings', 'Itaú', 'savings'), nubank])?.id).toBe('nubank')
+    expect(guessPayer(card, [account('savings', 'Itaú', 'savings')])).toBeUndefined()
   })
 })

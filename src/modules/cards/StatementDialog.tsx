@@ -9,7 +9,9 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import type { Attachment } from '@/domain/types'
 import { formatMoney, formatMoneyInput, formatMonth, parseMoney, today } from '@/lib/format'
-import type { StatementInput } from '@/modules/transactions/useTransactions'
+import { AccountSelect } from '@/modules/finance/AccountSelect'
+import { cardLabel, guessPayer, isCard, type Account } from '@/modules/finance/types'
+import type { StatementInput, StatementSaveOptions } from '@/modules/transactions/useTransactions'
 import type { StatementView } from './statements'
 
 interface StatementDialogProps {
@@ -17,9 +19,13 @@ interface StatementDialogProps {
   statement: StatementView | null
   /** Opened from "Pagar": starts with "Já paguei" checked */
   markPaid: boolean
+  /** Bank accounts it can be paid from */
+  accounts: Account[]
   onClose: () => void
-  onSubmit: (statement: StatementView, input: StatementInput, newFiles: File[], removed: Attachment[]) => Promise<boolean>
+  onSubmit: (statement: StatementView, input: StatementInput, options: StatementSaveOptions) => Promise<boolean>
 }
+
+const NONE = 'none'
 
 export function StatementDialog(props: StatementDialogProps) {
   return (
@@ -31,11 +37,16 @@ export function StatementDialog(props: StatementDialogProps) {
   )
 }
 
-function StatementForm({ statement, markPaid, onClose, onSubmit }: StatementDialogProps & { statement: StatementView }) {
-  const { record } = statement
+function StatementForm({ statement, markPaid, accounts, onClose, onSubmit }: StatementDialogProps & { statement: StatementView }) {
+  const { record, payment } = statement
+  const payers = accounts.filter((a) => !isCard(a))
   const [amount, setAmount] = useState(statement.amount ? formatMoneyInput(statement.amount) : '')
-  const [paid, setPaid] = useState(markPaid || Boolean(record?.paidAt))
-  const [paidAt, setPaidAt] = useState(record?.paidAt || today())
+  const [paid, setPaid] = useState(markPaid || Boolean(statement.paidAt))
+  const [paidAt, setPaidAt] = useState(statement.paidAt || today())
+  // A statement marked paid before this existed has no transfer: keep it that way unless one is picked
+  const [payFrom, setPayFrom] = useState(
+    payment ? payment.accountId || NONE : record?.paidAt ? NONE : (guessPayer(statement.card, payers)?.id ?? NONE),
+  )
   const [notes, setNotes] = useState(record?.notes ?? '')
   const [newFiles, setNewFiles] = useState<File[]>([])
   const [removed, setRemoved] = useState<Attachment[]>([])
@@ -51,7 +62,14 @@ function StatementForm({ statement, markPaid, onClose, onSubmit }: StatementDial
     setPending(true)
     // The same total as the transactions is not stored, so the statement keeps following them
     const total = parsed === statement.itemized ? 0 : parsed!
-    const ok = await onSubmit(statement, { amount: total, paidAt: paid ? paidAt : '', notes: notes.trim() }, newFiles, removed)
+    const paidAmount = total || statement.itemized
+    // Only unpaying removes the transfer; with no account picked, one already there stays as it is
+    const payment = !paid
+      ? null
+      : payFrom !== NONE && paidAmount > 0
+        ? { accountId: payFrom, amount: paidAmount, description: `Fatura ${statement.card.name || cardLabel(statement.card)}` }
+        : undefined
+    const ok = await onSubmit(statement, { amount: total, paidAt: paid ? paidAt : '', notes: notes.trim() }, { newFiles, removed, payment })
     setPending(false)
     if (ok) onClose()
   }
@@ -77,6 +95,12 @@ function StatementForm({ statement, markPaid, onClose, onSubmit }: StatementDial
             <Input id="statement-paid-at" type="date" value={paidAt} onChange={(e) => setPaidAt(e.target.value)} className="ml-auto w-40" aria-label="Data do pagamento" />
           )}
         </div>
+        {paid && payers.length > 0 && (
+          <Field label="Pago com" id="statement-pay-from">
+            <AccountSelect id="statement-pay-from" value={payFrom} onChange={setPayFrom} accounts={payers} emptyValue={NONE} emptyLabel="Não informar" />
+            <span className="text-xs text-muted-foreground">Entra em Lançamentos como transferência: não conta como gasto de novo.</span>
+          </Field>
+        )}
         <Field label="Observações" optional id="statement-notes">
           <Textarea id="statement-notes" value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} />
         </Field>

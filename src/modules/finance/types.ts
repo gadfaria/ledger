@@ -141,3 +141,9 @@ export function guessAccount(institution: string, accounts: Account[]): Account 
   const matches = accounts.filter((a) => !isCard(a) && !isClosed(a) && comparable(a.institution) === comparable(institution))
   return matches.find((a) => a.type === 'investment') ?? matches[0]
 }
+
+/** The account a card's bill is most likely paid from: a checking account of the same bank, else any. */
+export function guessPayer(card: Account, accounts: Account[]): Account | undefined {
+  const checking = accounts.filter((a) => a.type === 'checking' && !isClosed(a))
+  return checking.find((a) => comparable(a.institution) === comparable(card.institution)) ?? checking[0]
+}
