@@ -69,3 +69,11 @@ npm run lint
 npm run typecheck
 npm test
 ```
+
+## Deploy
+
+Static site (`npm run build` → `dist/`) deployed on Vercel from `main`; routes are hash-based (`#/…`), so no rewrites are needed. `vercel.json` sets the security headers (Content-Security-Policy and the rest), which `npm run preview` also sends.
+
+1. Import the GitHub repo in Vercel (framework **Vite**, the defaults for build and output).
+2. Set `VITE_GOOGLE_CLIENT_ID` as an environment variable for Production and Preview. Vite inlines it at build time, so redeploy after changing it. It identifies the OAuth client and is not a secret. Preview deploys get their own URLs, which aren't OAuth origins, so Google sign-in only works on the production URL.
+3. On the OAuth client, add the production URL to **Authorized JavaScript origins**, and the same URL with a trailing slash to **Authorized redirect URIs**.
