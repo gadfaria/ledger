@@ -13,14 +13,18 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { formatDate, formatMoney, formatMoneyInput, formatRatio, parseMoney, today } from '@/lib/format'
-import { INVESTMENT_KINDS, investmentReturn, type Investment, type InvestmentKind } from './types'
+import { AccountSelect } from './AccountSelect'
+import { guessAccount, INVESTMENT_KINDS, investmentReturn, isClosed, type Account, type Investment, type InvestmentKind } from './types'
 import type { InvestmentInput } from './useFinance'
+
+const NONE = 'none'
 
 interface InvestmentFormDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   investment?: Investment
-  institutions: string[]
+  /** Where it can sit: accounts, not cards */
+  accounts: Account[]
   onSubmit: (input: InvestmentInput) => Promise<boolean>
   onDelete?: (investment: Investment) => void
 }
@@ -35,9 +39,10 @@ export function InvestmentFormDialog(props: InvestmentFormDialogProps) {
   )
 }
 
-function InvestmentForm({ investment, institutions, onSubmit, onOpenChange, onDelete }: InvestmentFormDialogProps) {
+function InvestmentForm({ investment, accounts, onSubmit, onOpenChange, onDelete }: InvestmentFormDialogProps) {
   const [values, setValues] = useState({
-    institution: investment?.institution ?? '',
+    // Older investments only have the institution typed: suggest its account
+    accountId: investment?.accountId ?? (investment && guessAccount(investment.institution, accounts)?.id) ?? NONE,
     name: investment?.name ?? '',
     kind: investment?.kind ?? ('cdb' as InvestmentKind),
     amount: investment ? formatMoneyInput(investment.amount) : '',
@@ -51,8 +56,9 @@ function InvestmentForm({ investment, institutions, onSubmit, onOpenChange, onDe
     setValues((v) => ({ ...v, [key]: e.target.value }))
 
   const amount = parseMoney(values.amount)
+  const account = accounts.find((a) => a.id === values.accountId)
   const valid =
-    values.institution.trim() !== '' &&
+    account !== undefined &&
     values.name.trim() !== '' &&
     amount !== null &&
     amount > 0 &&
@@ -64,7 +70,8 @@ function InvestmentForm({ investment, institutions, onSubmit, onOpenChange, onDe
     if (!valid) return
     setPending(true)
     const ok = await onSubmit({
-      institution: values.institution.trim(),
+      accountId: account!.id,
+      institution: account!.institution,
       name: values.name.trim(),
       kind: values.kind,
       amount: amount!,
@@ -81,24 +88,24 @@ function InvestmentForm({ investment, institutions, onSubmit, onOpenChange, onDe
     <form onSubmit={handleSubmit} className="flex flex-col gap-6">
       <DialogHeader>
         <DialogTitle>{investment ? 'Editar aplicação' : 'Nova aplicação'}</DialogTitle>
-        <DialogDescription>Não soma ao patrimônio: o saldo da instituição já inclui a aplicação.</DialogDescription>
+        <DialogDescription>Não soma ao patrimônio: o saldo da conta já inclui a aplicação.</DialogDescription>
       </DialogHeader>
       <div className="grid grid-cols-2 gap-4">
-        <Field label="Instituição" id="inv-institution">
-          <Input
-            id="inv-institution"
-            value={values.institution}
-            onChange={set('institution')}
-            list="inv-institutions"
-            autoComplete="off"
-            placeholder="Ex.: Nubank"
-            autoFocus
+        <Field label="Conta" id="inv-account">
+          <AccountSelect
+            id="inv-account"
+            value={values.accountId}
+            onChange={(accountId) => setValues((v) => ({ ...v, accountId }))}
+            accounts={accounts}
+            emptyValue={NONE}
+            emptyLabel="Escolha a conta"
           />
-          <datalist id="inv-institutions">
-            {institutions.map((i) => (
-              <option key={i} value={i} />
-            ))}
-          </datalist>
+          {!accounts.some((a) => !isClosed(a)) && (
+            <p className="text-xs text-muted-foreground">Cadastre antes, em Contas, a conta onde a aplicação está.</p>
+          )}
+          {investment && !investment.accountId && (
+            <p className="text-xs text-muted-foreground">Antes registrada como {investment.institution}.</p>
+          )}
         </Field>
         <Field label="Tipo" id="inv-kind">
           <Select value={values.kind} onValueChange={(v) => setValues((s) => ({ ...s, kind: v as InvestmentKind }))}>
@@ -115,7 +122,7 @@ function InvestmentForm({ investment, institutions, onSubmit, onOpenChange, onDe
           </Select>
         </Field>
         <Field label="Aplicação" id="inv-name" className="col-span-2">
-          <Input id="inv-name" value={values.name} onChange={set('name')} placeholder="Ex.: CDB Banco C6 Consignado" />
+          <Input id="inv-name" value={values.name} onChange={set('name')} placeholder="Ex.: CDB Banco C6 Consignado" autoFocus />
         </Field>
         <Field label="Valor aplicado" id="inv-amount">
           <Input

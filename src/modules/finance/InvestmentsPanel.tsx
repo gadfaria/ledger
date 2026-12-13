@@ -50,7 +50,9 @@ export function InvestmentsPanel({ finance, view, creating, onCreatingChange }: 
 
   const { activeInvestments: active, redeemedInvestments: redeemed, loading } = finance
   const rows = view === 'active' ? active : redeemed
-  const institutions = [...new Set([...finance.institutions, ...finance.investmentInstitutions])].sort()
+  const accountsById = new Map(finance.accounts.map((a) => [a.id, a]))
+  // The account's current name; older investments only have the institution typed
+  const institutionOf = (investment: Investment) => accountsById.get(investment.accountId ?? '')?.institution ?? investment.institution
 
   const invested = active.reduce((s, i) => s + i.amount, 0)
   const soon = active.filter((i) => i.maturity && daysUntil(i.maturity) >= 0 && daysUntil(i.maturity) <= MATURITY_SOON_DAYS)
@@ -128,7 +130,7 @@ export function InvestmentsPanel({ finance, view, creating, onCreatingChange }: 
                       <div className="flex flex-col">
                         <span className="truncate font-medium">{investment.name}</span>
                         <span className="truncate text-xs text-muted-foreground">
-                          {investment.institution} · {INVESTMENT_KINDS[investment.kind]} · desde {formatDate(investment.investedAt)}
+                          {institutionOf(investment)} · {INVESTMENT_KINDS[investment.kind]} · desde {formatDate(investment.investedAt)}
                         </span>
                       </div>
                     </TableCell>
@@ -191,14 +193,14 @@ export function InvestmentsPanel({ finance, view, creating, onCreatingChange }: 
       <InvestmentFormDialog
         open={creating}
         onOpenChange={onCreatingChange}
-        institutions={institutions}
+        accounts={finance.accounts}
         onSubmit={(input) => finance.saveInvestment(input)}
       />
       <InvestmentFormDialog
         open={editing !== null && deleting === null}
         onOpenChange={(open) => !open && setEditing(null)}
         investment={editing ?? undefined}
-        institutions={institutions}
+        accounts={finance.accounts}
         onSubmit={(input) => (editing ? finance.saveInvestment(input, editing) : Promise.resolve(false))}
         onDelete={setDeleting}
       />

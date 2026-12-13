@@ -140,6 +140,7 @@ export function TransactionsScreen() {
                 accounts={accounts}
                 emptyValue={ALL}
                 emptyLabel="Todas as contas"
+                withClosed
                 className="w-48"
                 aria-label="Conta ou cartão"
               />

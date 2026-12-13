@@ -1,5 +1,5 @@
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { accountName, isCard, type Account } from './types'
+import { accountName, isCard, isClosed, type Account } from './types'
 
 interface AccountSelectProps {
   id?: string
@@ -10,15 +10,19 @@ interface AccountSelectProps {
   /** The first option, for no account (or every account, in a filter) */
   emptyValue: string
   emptyLabel: string
+  /** Lists closed accounts too, as a filter does; otherwise only the selected one shows */
+  withClosed?: boolean
   className?: string
   'aria-label'?: string
 }
 
-/** Picks a card or a bank account, in two groups. */
-export function AccountSelect({ id, value, onChange, accounts, emptyValue, emptyLabel, className = 'w-full', ...props }: AccountSelectProps) {
+/** Picks a card or a bank account, in two groups; closed ones in a third. */
+export function AccountSelect({ id, value, onChange, accounts, emptyValue, emptyLabel, withClosed, className = 'w-full', ...props }: AccountSelectProps) {
+  const open = accounts.filter((a) => !isClosed(a))
   const groups = [
-    { label: 'Cartões', items: accounts.filter(isCard) },
-    { label: 'Contas', items: accounts.filter((a) => !isCard(a)) },
+    { label: 'Cartões', items: open.filter(isCard) },
+    { label: 'Contas', items: open.filter((a) => !isCard(a)) },
+    { label: 'Encerradas', items: accounts.filter((a) => isClosed(a) && (withClosed || a.id === value)) },
   ].filter((g) => g.items.length > 0)
 
   return (

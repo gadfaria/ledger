@@ -20,6 +20,12 @@ export interface Account extends Syncable {
   type: AccountType
   /** Set on credit cards (type creditCard) */
   card?: CardDetails
+  /** YYYY-MM-DD it was closed: from that day it counts as zero. Missing or empty while open. */
+  closedAt?: string
+}
+
+export function isClosed(account: Pick<Account, 'closedAt'>): boolean {
+  return Boolean(account.closedAt)
 }
 
 /** A credit card. Only the last digits: the full number, CVV or password never go in the store. */
@@ -72,6 +78,9 @@ export type InvestmentKind = keyof typeof INVESTMENT_KINDS
  * balances already include it, so investments never add to net worth.
  */
 export interface Investment extends Syncable {
+  /** The account it sits in (a brokerage, a bank account). Missing on ones saved before investments had an account. */
+  accountId?: string
+  /** Copied from the account; on older investments, the only link, typed by hand */
   institution: string
   /** e.g. "CDB Banco C6 Consignado" */
   name: string
@@ -120,4 +129,15 @@ export function accountLabel(account: Account): string {
 export function accountName(account: Account): string {
   if (isCard(account)) return account.name || account.institution
   return [account.institution, accountLabel(account)].filter(Boolean).join(' · ')
+}
+
+const comparable = (text: string) => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').trim().toLowerCase()
+
+/**
+ * The account an older investment (one with only an institution typed) most likely
+ * sits in: an open account of that institution, a brokerage one first.
+ */
+export function guessAccount(institution: string, accounts: Account[]): Account | undefined {
+  const matches = accounts.filter((a) => !isCard(a) && !isClosed(a) && comparable(a.institution) === comparable(institution))
+  return matches.find((a) => a.type === 'investment') ?? matches[0]
 }

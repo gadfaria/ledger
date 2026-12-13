@@ -3,7 +3,7 @@ import { CreditCardIcon, LandmarkIcon, PiggyBankIcon, RepeatIcon, ShoppingBagIco
 import { categoryLabel } from "@/domain/categories"
 import { formatDate, formatMoney } from "@/lib/format"
 import { ACCOUNT_TYPES, INVESTMENT_KINDS, accountLabel, cardLabel, type Account, type Investment } from "@/modules/finance/types"
-import type { InstitutionGroup } from "@/modules/finance/useFinance"
+import type { AccountSummary, InstitutionGroup } from "@/modules/finance/useFinance"
 import { RECURRING_HREF, scheduleLabel, type Recurring } from "@/modules/recurring/types"
 import type { Transaction } from "@/modules/transactions/types"
 
@@ -20,6 +20,7 @@ export interface SearchItem {
 
 export interface SearchSources {
   accountGroups: InstitutionGroup[]
+  closedAccounts: AccountSummary[]
   cards: Account[]
   investments: Investment[]
   transactions: Transaction[]
@@ -45,6 +46,20 @@ export function buildSearchIndex(s: SearchSources): SearchItem[] {
     }
   }
 
+  for (const { account } of s.closedAccounts) {
+    items.push({
+      id: `account-${account.id}`,
+      group: "Patrimônio",
+      icon: LandmarkIcon,
+      title: clean([account.institution, accountLabel(account)]),
+      subtitle: `Encerrada em ${formatDate(account.closedAt!)}`,
+      keywords: [ACCOUNT_TYPES[account.type], "conta", "encerrada"],
+      href: "#/finance",
+    })
+  }
+
+  // An investment shows its account's current institution; older ones only have the one typed
+  const institutions = new Map([...s.accountGroups.flatMap((g) => g.accounts), ...s.closedAccounts].map(({ account }) => [account.id, account.institution]))
   for (const investment of s.investments) {
     items.push({
       id: `investment-${investment.id}`,
@@ -52,7 +67,7 @@ export function buildSearchIndex(s: SearchSources): SearchItem[] {
       icon: PiggyBankIcon,
       title: investment.name,
       subtitle: clean([
-        investment.institution,
+        institutions.get(investment.accountId ?? "") ?? investment.institution,
         formatMoney(investment.amount),
         investment.rate,
         investment.redeemedAt ? `resgatado ${formatDate(investment.redeemedAt)}` : investment.maturity && `vence ${formatDate(investment.maturity)}`,

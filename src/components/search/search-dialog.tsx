@@ -58,6 +58,7 @@ function SearchPanel({ onNavigate }: { onNavigate: () => void }) {
     ? []
     : buildSearchIndex({
         accountGroups: finance.groups,
+        closedAccounts: finance.closedAccounts,
         cards: finance.cards,
         investments: [...finance.activeInvestments, ...finance.redeemedInvestments],
         transactions: tx.transactions,

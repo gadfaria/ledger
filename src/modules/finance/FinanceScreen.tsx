@@ -18,27 +18,36 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { AccountDetailDialog } from './AccountDetailDialog'
 import { AccountFormDialog, type AccountFormValues } from './AccountFormDialog'
 import { AccountsTable } from './AccountsTable'
+import { CloseAccountDialog } from './CloseAccountDialog'
 import { InvestmentsPanel } from './InvestmentsPanel'
 import { NetWorthChart } from './NetWorthChart'
 import { SummaryCards } from './SummaryCards'
+import { useRecurring } from '@/modules/recurring/useRecurring'
 import { useTransactions } from '@/modules/transactions/useTransactions'
-import { accountLabel, type Account } from './types'
+import { accountLabel, isClosed, type Account } from './types'
 import { useFinance } from './useFinance'
 
 export function FinanceScreen() {
   const finance = useFinance()
   const tx = useTransactions()
+  const recurring = useRecurring()
   const { loading, groups, total, lastUpdate, institutions, history, series } = finance
   const [creating, setCreating] = useState(false)
   const [creatingInvestment, setCreatingInvestment] = useState(false)
   const [tab, setTab] = useState<'accounts' | 'active' | 'redeemed'>('accounts')
   const [editing, setEditing] = useState<Account | null>(null)
   const [deleting, setDeleting] = useState<Account | null>(null)
-  const deletingCount = deleting ? tx.transactions.filter((t) => t.accountId === deleting.id).length : 0
+  const [closing, setClosing] = useState<Account | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
 
+  const investmentsIn = (account: Account | null) => finance.activeInvestments.filter((i) => account && i.accountId === account.id)
+  const deletingCount = deleting ? tx.transactions.filter((t) => t.accountId === deleting.id).length : 0
+  const deletingInvestments = deleting
+    ? [...finance.activeInvestments, ...finance.redeemedInvestments].filter((i) => i.accountId === deleting.id).length
+    : 0
+
   const accountCount = groups.reduce((n, g) => n + g.accounts.length, 0)
-  const selected = groups.flatMap((g) => g.accounts).find((a) => a.account.id === selectedId)?.account ?? null
+  const selected = finance.accounts.find((a) => a.id === selectedId) ?? null
 
   function handleCreate(values: AccountFormValues) {
     const { amount, date, ...account } = values
@@ -99,8 +108,11 @@ export function FinanceScreen() {
               loading={loading}
               groups={groups}
               total={total}
+              closed={finance.closedAccounts}
               onOpen={(account) => setSelectedId(account.id)}
               onEdit={setEditing}
+              onCloseAccount={setClosing}
+              onReopen={finance.reopenAccount}
               onDelete={setDeleting}
             />
           ) : (
@@ -128,13 +140,24 @@ export function FinanceScreen() {
         onSubmit={handleEdit}
       />
       <AccountDetailDialog
-        account={editing || deleting ? null : selected}
+        account={editing || deleting || closing ? null : selected}
         history={selected ? (history.get(selected.id) ?? []) : []}
+        investments={investmentsIn(selected)}
         onClose={() => setSelectedId(null)}
         onAddBalance={finance.addBalance}
         onDeleteBalance={finance.deleteBalance}
         onEdit={setEditing}
+        onCloseAccount={setClosing}
+        onReopen={finance.reopenAccount}
         onDelete={setDeleting}
+      />
+      <CloseAccountDialog
+        account={closing}
+        latest={closing ? history.get(closing.id)?.[0] : undefined}
+        investments={investmentsIn(closing).length}
+        recurring={closing ? recurring.active.filter((r) => r.accountId === closing.id).length : 0}
+        onClose={() => setClosing(null)}
+        onSubmit={finance.closeAccount}
       />
       <AlertDialog open={deleting !== null} onOpenChange={(open) => !open && setDeleting(null)}>
         <AlertDialogContent>
@@ -144,6 +167,8 @@ export function FinanceScreen() {
               {deleting && `${deleting.institution} · ${accountLabel(deleting)}`} e todo o histórico de saldos dela
               deixam de contar no patrimônio.
               {deletingCount > 0 && ` ${deletingCount === 1 ? 'O lançamento feito nela também é excluído.' : `Os ${deletingCount} lançamentos feitos nela também são excluídos.`}`}
+              {deletingInvestments > 0 && ` ${deletingInvestments === 1 ? 'A aplicação nela também é excluída.' : `As ${deletingInvestments} aplicações nela também são excluídas.`}`}
+              {deleting && !isClosed(deleting) && ' Para guardar o histórico, prefira encerrar a conta.'}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

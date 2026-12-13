@@ -32,38 +32,42 @@ function seedFinance(): FinanceData {
   const balances: BalanceEntry[] = []
   const now = today()
 
-  // Balance on the last day of each of the past 12 months, growing with some noise.
-  function account(institution: string, name: string, type: Account['type'], start: number, growth: number, noise: number) {
+  // Balance on the last day of each of the past 12 months, growing with some noise; a closed one stops early.
+  function account(institution: string, name: string, type: Account['type'], start: number, growth: number, noise: number, closedMonthsAgo = 0) {
     const a: Account = { ...newSyncable(), institution, name, type }
     accounts.push(a)
-    for (let i = 12; i >= 0; i -= 1) {
+    for (let i = 12; i >= closedMonthsAgo; i -= 1) {
       const month = shiftMonth(currentMonth(), -i)
       const date = i === 0 ? addDays(now, -2) : dayOfMonth(month, 31)
       const wobble = Math.sin(i * 1.7 + start) * noise
       balances.push({ ...newSyncable(), accountId: a.id, date, amount: reais(start + growth * (12 - i) + wobble) })
     }
+    if (closedMonthsAgo) a.closedAt = dayOfMonth(shiftMonth(currentMonth(), 1 - closedMonthsAgo), 5)
+    return a
   }
 
-  account('Nubank', '', 'checking', 6_200, 150, 1_800)
+  const nubank = account('Nubank', '', 'checking', 6_200, 150, 1_800)
   account('Nubank', 'Caixinha viagem', 'savings', 3_000, 400, 0)
   account('Itaú', '', 'checking', 2_400, -20, 900)
-  account('XP Investimentos', '', 'investment', 48_000, 1_350, 600)
+  const xp = account('XP Investimentos', '', 'investment', 48_000, 1_350, 600)
   account('Banco Inter', 'Reserva de emergência', 'savings', 18_000, 220, 0)
   account('Binance', '', 'crypto', 4_500, 180, 1_200)
   account('Brasilprev', 'PGBL', 'pension', 22_000, 500, 150)
+  // Moved to Nubank and closed
+  account('Banco Original', '', 'checking', 3_800, -250, 300, 4)
 
   const investment = (
-    fields: Pick<Investment, 'institution' | 'name' | 'kind' | 'amount' | 'investedAt' | 'maturity' | 'rate'> &
-      Partial<Pick<Investment, 'redeemedAt' | 'redeemedAmount' | 'notes'>>,
-  ): Investment => ({ ...newSyncable(), redeemedAt: '', redeemedAmount: 0, notes: '', ...fields })
+    at: Account,
+    fields: Pick<Investment, 'name' | 'kind' | 'amount' | 'investedAt' | 'maturity' | 'rate'> & Partial<Pick<Investment, 'redeemedAt' | 'redeemedAmount' | 'notes'>>,
+  ): Investment => ({ ...newSyncable(), accountId: at.id, institution: at.institution, redeemedAt: '', redeemedAmount: 0, notes: '', ...fields })
 
   const investments: Investment[] = [
-    investment({ institution: 'XP Investimentos', name: 'CDB Banco Master', kind: 'cdb', amount: reais(15_000), investedAt: addMonths(now, -14), maturity: addDays(now, 18), rate: '120% CDI' }),
-    investment({ institution: 'XP Investimentos', name: 'LCI Banco Inter', kind: 'lci', amount: reais(10_000), investedAt: addMonths(now, -8), maturity: addMonths(now, 10), rate: '94% CDI' }),
-    investment({ institution: 'XP Investimentos', name: 'Tesouro IPCA+ 2035', kind: 'treasury', amount: reais(12_500), investedAt: addMonths(now, -20), maturity: '2035-05-15', rate: 'IPCA + 6,2%' }),
-    investment({ institution: 'XP Investimentos', name: 'LCA BTG', kind: 'lca', amount: reais(8_000), investedAt: addMonths(now, -5), maturity: addMonths(now, 19), rate: '96% CDI' }),
-    investment({ institution: 'XP Investimentos', name: 'FII HGLG11', kind: 'stock', amount: reais(4_200), investedAt: addMonths(now, -11), maturity: '', rate: 'Dividend yield ~8,5%' }),
-    investment({ institution: 'Nubank', name: 'CDB Liquidez diária', kind: 'cdb', amount: reais(5_000), investedAt: addMonths(now, -18), maturity: addMonths(now, -6), rate: '100% CDI', redeemedAt: addMonths(now, -6), redeemedAmount: reais(5_640) }),
+    investment(xp, { name: 'CDB Banco Master', kind: 'cdb', amount: reais(15_000), investedAt: addMonths(now, -14), maturity: addDays(now, 18), rate: '120% CDI' }),
+    investment(xp, { name: 'LCI Banco Inter', kind: 'lci', amount: reais(10_000), investedAt: addMonths(now, -8), maturity: addMonths(now, 10), rate: '94% CDI' }),
+    investment(xp, { name: 'Tesouro IPCA+ 2035', kind: 'treasury', amount: reais(12_500), investedAt: addMonths(now, -20), maturity: '2035-05-15', rate: 'IPCA + 6,2%' }),
+    investment(xp, { name: 'LCA BTG', kind: 'lca', amount: reais(8_000), investedAt: addMonths(now, -5), maturity: addMonths(now, 19), rate: '96% CDI' }),
+    investment(xp, { name: 'FII HGLG11', kind: 'stock', amount: reais(4_200), investedAt: addMonths(now, -11), maturity: '', rate: 'Dividend yield ~8,5%' }),
+    investment(nubank, { name: 'CDB Liquidez diária', kind: 'cdb', amount: reais(5_000), investedAt: addMonths(now, -18), maturity: addMonths(now, -6), rate: '100% CDI', redeemedAt: addMonths(now, -6), redeemedAmount: reais(5_640) }),
   ]
 
   const card = (institution: string, name: string, lastDigits: string, limit: number, closingDay: number, dueDay: number) =>

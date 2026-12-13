@@ -6,7 +6,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Skeleton } from '@/components/ui/skeleton'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { formatDate, formatMoney, formatShortDate, monthsAgo } from '@/lib/format'
-import { valueAt, type SeriesPoint } from './useFinance'
+import { valueAt, type SeriesPoint } from './net-worth'
 
 const RANGES = {
   '3m': { label: 'Últimos 3 meses', months: 3 },
